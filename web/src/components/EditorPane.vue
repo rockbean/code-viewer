@@ -69,9 +69,23 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 <template>
   <div class="editor">
     <div class="toolbar">
-      <span class="filepath">{{ store.selected || '未选择文件' }}</span>
-      <span v-if="dirty" class="badge">未保存</span>
-      <button :disabled="!dirty" @click="save">保存 ⌘S</button>
+      <div class="name-wrap">
+        <span class="filepath" :title="store.selected">{{ store.selected || '未选择文件' }}</span>
+        <!-- Red dot right after the file name: unsaved edits. It disappears after a save. -->
+        <span v-if="dirty" class="dirty-dot" title="未保存" aria-label="未保存" />
+      </div>
+      <button
+        class="icon-btn"
+        :disabled="!dirty"
+        title="保存（⌘S）"
+        aria-label="保存"
+        @click="save"
+      >
+        <svg viewBox="0 0 16 16">
+          <path d="M3 2.5h8.5L13.5 4.5V13a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3A.5.5 0 0 1 3 2.5z" />
+          <path d="M5 2.5v3.5h5V2.5M5 13.5V9.5h6v4" />
+        </svg>
+      </button>
     </div>
     <div v-if="!store.selected" class="empty muted">从左侧选择文件，或在文件上右键操作</div>
     <div v-else-if="error" class="empty muted pad">

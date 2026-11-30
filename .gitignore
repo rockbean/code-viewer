@@ -1,5 +1,7 @@
 build/
 bin/
 .env
+.DS_Store
 web/node_modules/
 server/webdist/assets/
+server/webdist/index.html

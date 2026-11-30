@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import FileTree from './components/FileTree.vue'
 import EditorPane from './components/EditorPane.vue'
 import SidePanel from './components/SidePanel.vue'
@@ -8,6 +8,7 @@ import {
   store,
   applyTheme,
   toggleTheme,
+  toggleLeft,
   toggleSide,
   toggleMd,
   toggleGit,
@@ -15,14 +16,19 @@ import {
   loadRepo,
   isMarkdown,
 } from './store'
-import { openRepo } from './actions'
+import { openRepo, newFile, newDir, rename, trash } from './actions'
 
 const DEFAULT_W = 380
 const MIN_W = 240
-const dragging = { value: false }
+const LEFT_MIN = 180
+const LEFT_DEFAULT = 280
+
+const rDragging = ref(false)
+const lDragging = ref(false)
 
 const repoName = computed(() => store.repo?.root.split('/').pop() ?? '')
 const sideStyle = computed(() => ({ width: store.sideWidth + 'px' }))
+const dirLabel = computed(() => store.selectedDir || '根目录')
 
 // Opening a panel while the side bar is folded also unfolds it.
 function openPanel(toggle: () => void) {
@@ -30,47 +36,98 @@ function openPanel(toggle: () => void) {
   toggle()
 }
 
+// ---- right panel ----------------------------------------------------------------
+
 // The right panel may be at most 70% of the window, and at least MIN_W.
 function clampW(w: number): number {
   const max = Math.max(MIN_W, Math.floor(window.innerWidth * 0.7))
   return Math.min(max, Math.max(MIN_W, Math.round(w)))
 }
 
-function saveW() {
-  localStorage.setItem('cv-side-w', String(store.sideWidth))
-}
-
 // Drag the left edge: the panel grows as the pointer moves left.
-let drag: { x: number; w: number } | null = null
+let rdrag: { x: number; w: number } | null = null
 
-function onDown(e: PointerEvent) {
-  drag = { x: e.clientX, w: store.sideWidth }
-  dragging.value = true
+function onRDown(e: PointerEvent) {
+  rdrag = { x: e.clientX, w: store.sideWidth }
+  rDragging.value = true
   ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
   document.body.style.userSelect = 'none'
 }
 
-function onMove(e: PointerEvent) {
-  if (!drag) return
-  store.sideWidth = clampW(drag.w + (drag.x - e.clientX))
+function onRMove(e: PointerEvent) {
+  if (!rdrag) return
+  store.sideWidth = clampW(rdrag.w + (rdrag.x - e.clientX))
 }
 
-function onUp() {
-  if (!drag) return
-  drag = null
-  dragging.value = false
+function onRUp() {
+  if (!rdrag) return
+  rdrag = null
+  rDragging.value = false
   document.body.style.userSelect = ''
-  saveW()
+  localStorage.setItem('cv-side-w', String(store.sideWidth))
 }
 
-// Double-click the edge to restore the default width.
-function resetW() {
+function resetRW() {
   store.sideWidth = DEFAULT_W
-  saveW()
+  localStorage.setItem('cv-side-w', String(store.sideWidth))
 }
+
+// ---- left file tree -------------------------------------------------------------
+
+// The file tree may be at most 50% of the window, and at least LEFT_MIN.
+function clampL(w: number): number {
+  const max = Math.max(LEFT_MIN, Math.floor(window.innerWidth * 0.5))
+  return Math.min(max, Math.max(LEFT_MIN, Math.round(w)))
+}
+
+let ldrag: { x: number; w: number } | null = null
+
+function onLDown(e: PointerEvent) {
+  ldrag = { x: e.clientX, w: store.leftWidth }
+  lDragging.value = true
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  document.body.style.userSelect = 'none'
+}
+
+function onLMove(e: PointerEvent) {
+  if (!ldrag) return
+  store.leftWidth = clampL(ldrag.w + (e.clientX - ldrag.x))
+}
+
+function onLUp() {
+  if (!ldrag) return
+  ldrag = null
+  lDragging.value = false
+  document.body.style.userSelect = ''
+  localStorage.setItem('cv-left-w', String(store.leftWidth))
+}
+
+function resetLW() {
+  store.leftWidth = LEFT_DEFAULT
+  localStorage.setItem('cv-left-w', String(store.leftWidth))
+}
+
+// Keys work only while the file tree has focus, never while typing in the editor.
+// F2 renames the cursor row, Delete or Backspace moves it to the trash.
+function onTreeKey(e: KeyboardEvent) {
+  const t = e.target as HTMLElement
+  if (t.closest('input, textarea, [contenteditable]')) return
+  const c = store.cursor
+  if (!c || c.ghost) return
+  if (e.key === 'F2') {
+    e.preventDefault()
+    void rename(c.path)
+  } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    e.preventDefault()
+    void trash(c.path)
+  }
+}
+
+// ---- window --------------------------------------------------------------------
 
 function onResize() {
   store.sideWidth = clampW(store.sideWidth)
+  store.leftWidth = clampL(store.leftWidth)
 }
 
 onMounted(() => {
@@ -79,7 +136,7 @@ onMounted(() => {
   window.addEventListener('resize', onResize)
 })
 
-onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+onUnmounted(() => window.removeEventListener('resize', onResize))
 
 watch(
   () => store.dark,
@@ -90,10 +147,24 @@ watch(
 <template>
   <div class="app">
     <header class="topbar">
-      <div class="repo">
-        <b>{{ repoName || '未打开仓库' }}</b>
-        <span class="muted" :title="store.repo?.root">{{ store.repo?.root }}</span>
-        <span v-if="store.repo?.branch" class="badge">⎇ {{ store.repo.branch }}</span>
+      <div class="left-group">
+        <button
+          class="icon-btn"
+          :class="{ on: !store.leftCollapsed }"
+          :title="store.leftCollapsed ? '展开左边栏' : '折叠左边栏'"
+          :aria-label="store.leftCollapsed ? '展开左边栏' : '折叠左边栏'"
+          @click="toggleLeft"
+        >
+          <svg viewBox="0 0 16 16">
+            <rect x="2" y="3" width="12" height="10" rx="1.5" />
+            <rect x="2" y="3" width="4.5" height="10" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
+        <div class="repo">
+          <b>{{ repoName || '未打开仓库' }}</b>
+          <span class="muted" :title="store.repo?.root">{{ store.repo?.root }}</span>
+          <span v-if="store.repo?.branch" class="badge">⎇ {{ store.repo.branch }}</span>
+        </div>
       </div>
       <div class="top-actions">
         <button class="icon-btn" title="打开目录" aria-label="打开目录" @click="openRepo">
@@ -151,24 +222,62 @@ watch(
     </header>
 
     <div class="layout">
-      <aside class="sidebar">
-        <div class="sidebar-head"><span>文件</span></div>
-        <FileTree path="" :depth="0" />
+      <aside
+        v-if="!store.leftCollapsed"
+        class="sidebar"
+        tabindex="0"
+        :class="{ dragging: lDragging }"
+        :style="{ width: store.leftWidth + 'px' }"
+        @keydown="onTreeKey"
+      >
+        <div class="sidebar-head">
+          <span>文件</span>
+          <div class="head-actions">
+            <button
+              class="icon-btn"
+              :title="`新建文件（位置：${dirLabel}）`"
+              aria-label="新建文件"
+              @click="newFile(store.selectedDir)"
+            >
+              <svg viewBox="0 0 16 16"><path d="M4 2.5h5.5L12 5v8.5H4zM9.5 2.5V5H12M8 7.5v4M6 9.5h4" /></svg>
+            </button>
+            <button
+              class="icon-btn"
+              :title="`新建文件夹（位置：${dirLabel}）`"
+              aria-label="新建文件夹"
+              @click="newDir(store.selectedDir)"
+            >
+              <svg viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.4 1.5h4.8A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5zM8 7v4M6 9h4" /></svg>
+            </button>
+          </div>
+        </div>
+        <div class="tree-scroll">
+          <FileTree path="" :depth="0" />
+        </div>
+        <div
+          class="left-resizer"
+          title="拖拽调整宽度，双击恢复默认"
+          @pointerdown="onLDown"
+          @pointermove="onLMove"
+          @pointerup="onLUp"
+          @pointercancel="onLUp"
+          @dblclick="resetLW"
+        />
       </aside>
 
       <main class="main">
         <EditorPane />
       </main>
 
-      <aside v-if="!store.sideCollapsed" class="side" :class="{ dragging }" :style="sideStyle">
+      <aside v-if="!store.sideCollapsed" class="side" :class="{ dragging: rDragging }" :style="sideStyle">
         <div
           class="side-resizer"
           title="拖拽调整宽度，双击恢复默认"
-          @pointerdown="onDown"
-          @pointermove="onMove"
-          @pointerup="onUp"
-          @pointercancel="onUp"
-          @dblclick="resetW"
+          @pointerdown="onRDown"
+          @pointermove="onRMove"
+          @pointerup="onRUp"
+          @pointercancel="onRUp"
+          @dblclick="resetRW"
         />
         <SidePanel />
       </aside>
@@ -184,7 +293,8 @@ watch(
   position: relative;
   transition: width 0.15s ease;
 }
-.side.dragging {
+.side.dragging,
+.sidebar.dragging {
   transition: none;
 }
 .side-resizer {

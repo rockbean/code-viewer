@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { api, type TreeEntry } from '../api'
 import {
   store,
@@ -12,6 +12,7 @@ import {
   openMenu,
   errorMessage,
 } from '../store'
+import { rename, trash, revert } from '../actions'
 
 // Recursive: a folder renders another FileTree for its children (loaded on expand).
 const props = withDefaults(defineProps<{ path: string; depth?: number }>(), { depth: 0 })
@@ -58,9 +59,25 @@ function badge(r: Row): string {
 }
 
 function onClick(r: Row) {
-  if (r.isDir) expanded.value[r.path] = !expanded.value[r.path]
-  else selectFile(r.path)
+  store.cursor = { path: r.path, isDir: r.isDir, ghost: r.ghost }
+  if (r.isDir) {
+    expanded.value[r.path] = !expanded.value[r.path]
+    if (!r.ghost) store.selectedDir = r.path
+  } else {
+    selectFile(r.path)
+  }
 }
+
+// After an insert, expand every folder on the way to the target folder.
+watch(
+  () => store.revealSeq,
+  () => {
+    const target = store.revealDir
+    for (const r of rows.value) {
+      if (r.isDir && (target === r.path || target.startsWith(r.path + '/'))) expanded.value[r.path] = true
+    }
+  },
+)
 
 watch(() => store.treeVersion, load)
 onMounted(load)
@@ -71,7 +88,13 @@ onMounted(load)
     <li v-for="r in rows" :key="r.path">
       <div
         class="node"
-        :class="{ dir: r.isDir, ghost: r.ghost, active: !r.isDir && store.selected === r.path }"
+        :class="{
+          dir: r.isDir,
+          ghost: r.ghost,
+          active: !r.isDir && store.selected === r.path,
+          cursor: store.cursor?.path === r.path,
+          'sel-dir': r.isDir && store.selectedDir === r.path,
+        }"
         :style="{ paddingLeft: depth * 14 + 10 + 'px' }"
         :title="r.path"
         @click="onClick(r)"
@@ -79,8 +102,40 @@ onMounted(load)
       >
         <span class="twist">{{ r.isDir ? (expanded[r.path] ? '▾' : '▸') : '' }}</span>
         <span class="name">{{ r.name }}</span>
-        <span v-if="r.isDir && dirChanged(r.path)" class="dot" title="目录内有变更" />
+        <span v-if="r.isDir && dirChanged(r.path)" class="dot" />
         <span v-if="badge(r)" class="gs" :class="'s-' + badge(r)">{{ badge(r) }}</span>
+        <!-- Row buttons are hidden until hover or selection, and stay out of the Tab order. -->
+        <span class="row-actions">
+          <button
+            v-if="!r.ghost"
+            type="button"
+            class="row-btn"
+            tabindex="-1"
+            aria-label="重命名"
+            @click.stop="rename(r.path)"
+          >
+            <svg viewBox="0 0 16 16"><path d="M10.5 2.5l3 3L6 13H3v-3z" /></svg>
+          </button>
+          <button
+            type="button"
+            class="row-btn"
+            tabindex="-1"
+            aria-label="回退"
+            @click.stop="revert(r.path)"
+          >
+            <svg viewBox="0 0 16 16"><path d="M4.5 6H10a3.5 3.5 0 0 1 0 7H6.5M7 3.5 4.5 6 7 8.5" /></svg>
+          </button>
+          <button
+            v-if="!r.ghost"
+            type="button"
+            class="row-btn danger"
+            tabindex="-1"
+            aria-label="删除"
+            @click.stop="trash(r.path)"
+          >
+            <svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5" /></svg>
+          </button>
+        </span>
       </div>
       <FileTree v-if="r.isDir && expanded[r.path]" :path="r.path" :depth="depth + 1" />
     </li>

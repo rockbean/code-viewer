@@ -113,6 +113,29 @@ select { padding: 3px 6px; min-width: 0; }
 .side-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .hint { margin: 6px 10px 0; font-size: 12px; }
 
+/* unsaved-changes marker shown after the file name */
+/* name and dot sit together; the spare toolbar space stays on the right, next to the save button */
+.toolbar .name-wrap { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.toolbar .filepath { flex: 0 1 auto; min-width: 0; }
+.dirty-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e5484d;
+  flex-shrink: 0;
+}
+/* All right-panel header rows share one 36px height, so their bottom rules line up. */
+.section-title,
+.side-tabs {
+  height: 36px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  margin: 0;
+}
+.side-tabs { gap: 4px; }
+
 .muted { color: var(--muted); }
 .pad { padding: 12px; }
 .pad-x { margin: 8px 10px 4px; font-size: 13px; }
@@ -140,10 +163,60 @@ select { padding: 3px 6px; min-width: 0; }
 .sidebar {
   width: 280px;
   flex-shrink: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border-right: 1px solid var(--border);
   background: var(--panel);
-  overflow: auto;
 }
+.sidebar:focus { outline: none; }
+.tree-scroll { flex: 1; min-height: 0; overflow: auto; }
+.left-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.left-resizer {
+  position: absolute;
+  right: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 5;
+}
+.left-resizer:hover { background: var(--accent); opacity: 0.35; }
+.sidebar.dragging { transition: none; }
+.sidebar-head { justify-content: space-between; }
+.head-actions { display: flex; gap: 2px; margin-left: auto; }
+.node.cursor { outline: 1px solid var(--accent); outline-offset: -1px; }
+.node.sel-dir .name { color: var(--accent); }
+.node .dot { margin-left: 4px; }
+
+/* row actions: hidden until hover or the row is the cursor row */
+.row-actions { display: none; margin-left: 4px; gap: 2px; flex-shrink: 0; }
+.node:hover .row-actions,
+.node.cursor .row-actions { display: inline-flex; }
+.node .gs { margin-left: 4px; }
+.row-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+.row-btn svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.row-btn:hover { background: var(--bg); color: var(--text); }
+.row-btn.danger:hover { color: var(--del-text); }
 .sidebar-head {
   height: 36px;
   display: flex;

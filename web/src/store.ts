@@ -9,19 +9,31 @@ export interface MenuState {
   ghost: boolean
 }
 
-// Shared UI state. Counters (treeVersion, fileVersion, gitVersion) are bumped to
-// tell components to reload: they never hold data themselves.
+export interface Cursor {
+  path: string
+  isDir: boolean
+  ghost: boolean
+}
+
+// Shared UI state. Counters (treeVersion, fileVersion, gitVersion, revealSeq) are bumped to
+// tell components to reload or react: they never hold data themselves.
 export const store = reactive({
   repo: null as RepoInfo | null,
   changes: [] as Change[],
   commits: [] as Commit[],
   selected: '', // file open in the centre editor
+  selectedDir: '', // folder picked in the tree; new files and folders go here ('' = root)
+  cursor: null as Cursor | null, // last row clicked; target of keyboard shortcuts
   dirty: false, // centre editor has unsaved edits
   menu: null as MenuState | null,
   treeVersion: 0, // reload every folder listing
   fileVersion: 0, // reload the open file from disk
   gitVersion: 0, // git state changed; right panel reloads
+  revealDir: '', // folder whose ancestors must be expanded after an insert
+  revealSeq: 0,
   dark: localStorage.getItem('cv-theme') === 'dark',
+  leftWidth: Number(localStorage.getItem('cv-left-w')) || 280, // left file tree width in px
+  leftCollapsed: localStorage.getItem('cv-left-collapsed') === '1',
   sideWidth: Number(localStorage.getItem('cv-side-w')) || 380, // right panel width in px
   sideCollapsed: localStorage.getItem('cv-side-collapsed') === '1',
   mdOn: localStorage.getItem('cv-md-on') === '1', // Markdown preview section
@@ -80,6 +92,8 @@ export async function loadRepo() {
     notify(errorMessage(e))
     return
   }
+  store.selectedDir = ''
+  store.cursor = null
   await refreshGit()
   store.treeVersion++
   await openDefaultFile()
@@ -100,6 +114,12 @@ async function openDefaultFile() {
 export async function refreshTree() {
   store.treeVersion++
   await refreshGit()
+}
+
+// Expand every folder from the root down to `dir`, so a new item inside it is visible.
+export function reveal(dir: string) {
+  store.revealDir = dir
+  store.revealSeq++
 }
 
 // 'M', 'A', 'D', 'R', 'U' (untracked). Prefers the unstaged state when both exist.
@@ -161,6 +181,11 @@ export function closeMenu() {
 
 function persist(key: string, v: boolean) {
   localStorage.setItem(key, v ? '1' : '0')
+}
+
+export function toggleLeft() {
+  store.leftCollapsed = !store.leftCollapsed
+  persist('cv-left-collapsed', store.leftCollapsed)
 }
 
 export function toggleSide() {

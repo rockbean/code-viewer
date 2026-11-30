@@ -10,6 +10,7 @@ import {
   selectFile,
   loadRepo,
   refreshGit,
+  reveal,
 } from './store'
 
 // Discarding unsaved edits needs the user's consent. Returns false to abort.
@@ -57,13 +58,16 @@ export async function newFile(dir: string) {
   const name = promptName('新文件名', '')
   if (!name) return
   const path = joinPath(dir, name)
-  if (await fsOp('create_file', path, '', '已创建文件')) selectFile(path)
+  if (await fsOp('create_file', path, '', '已创建文件')) {
+    reveal(dir)
+    selectFile(path)
+  }
 }
 
 export async function newDir(dir: string) {
   const name = promptName('新文件夹名', '')
   if (!name) return
-  await fsOp('create_dir', joinPath(dir, name), '', '已创建文件夹')
+  if (await fsOp('create_dir', joinPath(dir, name), '', '已创建文件夹')) reveal(dir)
 }
 
 export async function rename(path: string) {
@@ -72,15 +76,19 @@ export async function rename(path: string) {
   if (!name || name === oldName) return
   const to = joinPath(parentOf(path), name)
   const ok = await fsOp('rename', path, to, '已重命名')
-  if (ok && affects(store.selected, path)) {
-    store.selected = to + store.selected.slice(path.length)
-  }
+  if (!ok) return
+  if (affects(store.selected, path)) store.selected = to + store.selected.slice(path.length)
+  if (affects(store.selectedDir, path)) store.selectedDir = to + store.selectedDir.slice(path.length)
+  store.cursor = null
 }
 
 export async function trash(path: string) {
   if (!window.confirm(`移到废纸篓：${path}？`)) return
   const ok = await fsOp('trash', path, '', '已移到废纸篓')
-  if (ok && affects(store.selected, path)) store.selected = ''
+  if (!ok) return
+  if (affects(store.selected, path)) store.selected = ''
+  if (affects(store.selectedDir, path)) store.selectedDir = ''
+  store.cursor = null
 }
 
 export async function revert(path: string) {
