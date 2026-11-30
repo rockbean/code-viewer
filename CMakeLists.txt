@@ -140,3 +140,25 @@ add_custom_target(smoke
 add_custom_target(clean-artifacts
   COMMAND ${CMAKE_COMMAND} -E rm -rf ${BIN_DIR} "${SERVER_DIR}/webdist/assets" ${WEB_STAMP} ${DEPS_STAMP}
   COMMENT "Removing build artifacts")
+
+# ---- docker -----------------------------------------------------------------
+# The image builds the UI, embeds it in the Go binary and runs it with git.
+#   cmake --build build --target docker-build
+#   cmake --build build --target docker-run -DREPO=/path/to/repo
+# docker-run mounts REPO at /repo, your ~/.Trash (so deletes are recoverable in
+# Finder) and ~/.gitconfig (so commits use your name and email), and runs as your
+# UID/GID so new files are not owned by root.
+set(IMAGE "code-viewer:latest" CACHE STRING "Docker image name and tag")
+set(PORT "8765" CACHE STRING "Host port for docker-run (bound to 127.0.0.1 only)")
+find_program(DOCKER_EXE docker)
+
+add_custom_target(docker-build
+  COMMAND ${DOCKER_EXE} build -t ${IMAGE} "${CMAKE_SOURCE_DIR}"
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+  COMMENT "Building Docker image ${IMAGE}")
+
+add_custom_target(docker-run
+  COMMAND sh -c "mkdir -p \"$ENV{HOME}/.Trash\"; GC=''; [ -f \"$ENV{HOME}/.gitconfig\" ] && GC=\"-v $ENV{HOME}/.gitconfig:/etc/gitconfig:ro\"; ${DOCKER_EXE} run --rm -it --name code-viewer -p 127.0.0.1:${PORT}:8765 -u $(id -u):$(id -g) -v \"${REPO}:/repo\" -v \"$ENV{HOME}/.Trash:/trash\" $GC ${IMAGE}"
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+  USES_TERMINAL
+  COMMENT "Running ${IMAGE} on http://127.0.0.1:${PORT} for ${REPO}")

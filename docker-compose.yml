@@ -1,0 +1,29 @@
+# Docker Compose example for code-viewer.
+# Usage (from the repository root):
+#   cp .env.example .env     # then edit CV_REPO, CV_UID and CV_GID
+#   docker compose up -d --build
+#   open http://127.0.0.1:8765
+#   docker compose down
+#
+# The UI is published on 127.0.0.1 only; do not change the host address unless you
+# understand that the app can write files and commit on the repository.
+
+services:
+  code-viewer:
+    build: .
+    image: code-viewer:latest
+    container_name: code-viewer
+    # Run as your own user so files created in the repository belong to you.
+    user: "${CV_UID:?set CV_UID in .env (run: id -u)}:${CV_GID:?set CV_GID in .env (run: id -g)}"
+    ports:
+      - "127.0.0.1:${CV_PORT:-8765}:8765"
+    environment:
+      CV_TRASH_DIR: /trash
+    volumes:
+      # The repository to browse. The app shows this path as /repo.
+      - "${CV_REPO:?set CV_REPO in .env to the repository path}:/repo"
+      # Deleted items go to your real Trash so Finder can restore them.
+      - "${HOME}/.Trash:/trash"
+      # Your git identity for commits. The file must exist, or Docker creates a directory in its place.
+      - "${HOME}/.gitconfig:/etc/gitconfig:ro"
+    restart: unless-stopped

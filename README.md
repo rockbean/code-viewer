@@ -24,6 +24,21 @@ go build -o ../code-viewer .
 
 开发时可以另开终端运行 `cd web && npm run dev`，它会把 `/api` 代理到 Go 服务（默认 8765 端口）。
 
+## Docker
+
+```bash
+cmake --build build --target docker-build
+cmake --build build --target docker-run -DREPO=/path/to/repo
+# 浏览器打开 http://127.0.0.1:8765
+```
+
+- 容器只能访问挂载进来的仓库（`/repo`）。界面里“打开目录”需要填写容器内的路径。
+- 删除会移到挂载的 `~/.Trash`，可以在访达中恢复。
+- 以你的 UID/GID 运行，并挂载 `~/.gitconfig`，因此提交使用你的用户名和邮箱。
+- 只需要使用 `docker` 命令时，可以直接运行：
+  `docker build -t code-viewer .`，然后
+  `docker run --rm -p 127.0.0.1:8765:8765 -v /path/to/repo:/repo -v ~/.Trash:/trash -e CV_TRASH_DIR=/trash code-viewer`
+
 ## 注意
 
 - 服务只监听 `127.0.0.1`，不要改成对外地址，因为接口可以写文件并提交。

@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -20,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 //go:embed all:webdist
@@ -412,11 +415,10 @@ func trashPath(full string) (string, error) {
 	if _, err := os.Lstat(full); err != nil {
 		return "", err
 	}
-	home, err := os.UserHomeDir()
+	dir, err := trashDir()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(home, ".Trash")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -432,10 +434,88 @@ func trashPath(full string) (string, error) {
 		}
 		dest = filepath.Join(dir, fmt.Sprintf("%s %d", base, i))
 	}
-	if err := os.Rename(full, dest); err != nil {
-		return "", fmt.Errorf("move to trash failed (is the repo on another volume?): %w", err)
+	if err := movePath(full, dest); err != nil {
+		return "", fmt.Errorf("move to trash failed: %w", err)
 	}
 	return dest, nil
+}
+
+// trashDir is ~/.Trash unless CV_TRASH_DIR is set (the Docker image sets it).
+func trashDir() (string, error) {
+	if d := os.Getenv("CV_TRASH_DIR"); d != "" {
+		return d, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".Trash"), nil
+}
+
+// movePath renames src to dst. When they are on different filesystems (for
+// example a bind mount in Docker), it copies the tree and then removes src.
+func movePath(src, dst string) error {
+	err := os.Rename(src, dst)
+	if err == nil {
+		return nil
+	}
+	var le *os.LinkError
+	if !errors.As(err, &le) || !errors.Is(le.Err, syscall.EXDEV) {
+		return err
+	}
+	if err := copyTree(src, dst); err != nil {
+		_ = os.RemoveAll(dst)
+		return err
+	}
+	return os.RemoveAll(src)
+}
+
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.IsDir():
+			return os.MkdirAll(target, info.Mode().Perm()|0o700)
+		case info.Mode()&os.ModeSymlink != 0:
+			link, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		case info.Mode().IsRegular():
+			return copyFile(p, target, info.Mode().Perm())
+		default:
+			return fmt.Errorf("cannot move special file %s", p)
+		}
+	})
+}
+
+func copyFile(src, dst string, perm os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // revertPath restores a tracked path to HEAD (index and worktree). A path that

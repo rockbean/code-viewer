@@ -1,0 +1,7 @@
+.git
+.gitignore
+build
+bin
+**/.DS_Store
+web/node_modules
+server/webdist

@@ -1,4 +1,5 @@
 build/
 bin/
+.env
 web/node_modules/
 server/webdist/assets/
