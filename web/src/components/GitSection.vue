@@ -146,7 +146,7 @@ async function doCommit() {
   try {
     await api.commit(msg)
     message.value = ''
-    notify('已提交')
+    notify('已提交', 'info')
     await refreshGit()
   } catch (e) {
     notify(errorMessage(e))

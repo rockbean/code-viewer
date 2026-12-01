@@ -1,0 +1,90 @@
+.search-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.search-row { display: flex; align-items: center; gap: 4px; padding: 8px 8px 4px; }
+.search-input { flex: 1; min-width: 0; padding: 4px 6px; }
+.search-toggles { display: flex; gap: 2px; padding: 0 8px 6px; }
+.search-toggle {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  font-size: 12px;
+  background: transparent;
+  border-color: transparent;
+}
+.search-toggle.on { background: var(--sel-bg); border-color: var(--accent); color: var(--accent); }
+.search-meta { padding: 0 10px 6px; font-size: 12px; color: var(--muted); }
+.search-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+.search-file {
+  position: sticky;
+  top: 0;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--panel);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-hit {
+  display: flex;
+  gap: 8px;
+  padding: 2px 10px 2px 14px;
+  font: 12px/1.6 var(--mono);
+  white-space: pre;
+  cursor: pointer;
+}
+.search-hit:hover { background: var(--sel-bg); }
+.search-hit.active { background: var(--sel-bg); outline: 1px solid var(--accent); outline-offset: -1px; }
+
+.ln { min-width: 4ch; text-align: right; color: var(--muted); flex-shrink: 0; }
+.txt { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+mark {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+
+/* ---- bottom results drawer ---- */
+.drawer {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+.drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.drawer-title { color: var(--muted); }
+.drawer-head .spacer { flex: 1; }
+.drawer-list { height: 200px; overflow: auto; font: 12.5px/1.6 var(--mono); }
+.drawer-file {
+  position: sticky;
+  top: 0;
+  padding: 2px 10px;
+  font-weight: 600;
+  background: var(--panel);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drawer-row {
+  display: flex;
+  gap: 6px;
+  padding: 0 10px;
+  white-space: pre;
+  cursor: pointer;
+}
+.drawer-row:hover, .drawer-row.active { background: var(--sel-bg); }
+.drawer-row .bar { color: var(--muted); }

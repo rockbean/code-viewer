@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import FileTree from './components/FileTree.vue'
 import EditorPane from './components/EditorPane.vue'
 import SidePanel from './components/SidePanel.vue'
+import SearchPanel from './components/SearchPanel.vue'
+import ResultsDrawer from './components/ResultsDrawer.vue'
+import QuickOpen from './components/QuickOpen.vue'
+import { openQuickOpen } from './quickopen'
 import ContextMenu from './components/ContextMenu.vue'
 import {
   store,
@@ -15,8 +19,10 @@ import {
   refreshTree,
   loadRepo,
   isMarkdown,
+  type NoticeKind,
 } from './store'
 import { openRepo, newFile, newDir, rename, trash } from './actions'
+import { finder, step } from './search'
 
 const DEFAULT_W = 380
 const MIN_W = 240
@@ -30,10 +36,36 @@ const repoName = computed(() => store.repo?.root.split('/').pop() ?? '')
 const sideStyle = computed(() => ({ width: store.sideWidth + 'px' }))
 const dirLabel = computed(() => store.selectedDir || '根目录')
 
+// The notice reads as a summary (bold, before the first full-width colon) and a detail.
+const noticeHead = computed(() => {
+  const m = store.notice
+  const i = m.indexOf('：')
+  return i >= 0 ? m.slice(0, i) : m
+})
+const noticeTail = computed(() => {
+  const m = store.notice
+  const i = m.indexOf('：')
+  return i >= 0 ? m.slice(i + 1) : ''
+})
+const noticeKind = computed<NoticeKind>(() => store.noticeKind)
+
 // Opening a panel while the side bar is folded also unfolds it.
 function openPanel(toggle: () => void) {
   if (store.sideCollapsed) toggleSide()
   toggle()
+}
+
+// ---- left sidebar view: files or project search -------------------------------
+
+function openSearch() {
+  if (store.leftCollapsed) toggleLeft()
+  finder.view = 'search'
+  void nextTick(() => document.querySelector<HTMLInputElement>('.search-input')?.focus())
+}
+
+function toggleLeftView() {
+  if (finder.view === 'files') openSearch()
+  else finder.view = 'files'
 }
 
 // ---- right panel ----------------------------------------------------------------
@@ -123,6 +155,26 @@ function onTreeKey(e: KeyboardEvent) {
   }
 }
 
+// ---- window-level keys ----------------------------------------------------------
+
+// F3 and Shift+F3 move between project-search hits. Cmd/Ctrl+Shift+F opens project search.
+function onGlobalKey(e: KeyboardEvent) {
+  if (e.key === 'F3') {
+    e.preventDefault()
+    step(e.shiftKey ? -1 : 1)
+    return
+  }
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'p') {
+    e.preventDefault()
+    openQuickOpen()
+    return
+  }
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault()
+    openSearch()
+  }
+}
+
 // ---- window --------------------------------------------------------------------
 
 function onResize() {
@@ -134,9 +186,13 @@ onMounted(() => {
   applyTheme()
   loadRepo()
   window.addEventListener('resize', onResize)
+  window.addEventListener('keydown', onGlobalKey)
 })
 
-onUnmounted(() => window.removeEventListener('resize', onResize))
+onUnmounted(() => {
+  window.removeEventListener('resize', onResize)
+  window.removeEventListener('keydown', onGlobalKey)
+})
 
 watch(
   () => store.dark,
@@ -163,7 +219,7 @@ watch(
         <div class="repo">
           <b>{{ repoName || '未打开仓库' }}</b>
           <span class="muted" :title="store.repo?.root">{{ store.repo?.root }}</span>
-          <span v-if="store.repo?.branch" class="badge">⎇ {{ store.repo.branch }}</span>
+          <span v-if="store.repo?.isGit && store.repo?.branch" class="badge">⎇ {{ store.repo.branch }}</span>
         </div>
       </div>
       <div class="top-actions">
@@ -198,8 +254,9 @@ watch(
         </button>
         <button
           class="icon-btn"
-          :class="{ on: store.gitOn }"
-          title="Git"
+          :class="{ on: store.gitOn && store.repo?.isGit }"
+          :disabled="!store.repo?.isGit"
+          :title="store.repo?.isGit ? 'Git' : '此目录不是 git 仓库（Git 功能已关闭）'"
           aria-label="Git"
           @click="openPanel(toggleGit)"
         >
@@ -231,29 +288,51 @@ watch(
         @keydown="onTreeKey"
       >
         <div class="sidebar-head">
-          <span>文件</span>
+          <span>{{ finder.view === 'files' ? '文件' : '搜索' }}</span>
           <div class="head-actions">
+            <template v-if="finder.view === 'files'">
+              <button
+                class="icon-btn"
+                :title="`新建文件（位置：${dirLabel}）`"
+                aria-label="新建文件"
+                @click="newFile(store.selectedDir)"
+              >
+                <svg viewBox="0 0 16 16"><path d="M4 2.5h5.5L12 5v8.5H4zM9.5 2.5V5H12M8 7.5v4M6 9.5h4" /></svg>
+              </button>
+              <button
+                class="icon-btn"
+                :title="`新建文件夹（位置：${dirLabel}）`"
+                aria-label="新建文件夹"
+                @click="newDir(store.selectedDir)"
+              >
+                <svg viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.4 1.5h4.8A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5zM8 7v4M6 9h4" /></svg>
+              </button>
+            </template>
+            <button
             <button
               class="icon-btn"
-              :title="`新建文件（位置：${dirLabel}）`"
-              aria-label="新建文件"
-              @click="newFile(store.selectedDir)"
+              title="按文件名打开（Cmd+P）"
+              aria-label="按文件名打开"
+              @click="openQuickOpen"
             >
-              <svg viewBox="0 0 16 16"><path d="M4 2.5h5.5L12 5v8.5H4zM9.5 2.5V5H12M8 7.5v4M6 9.5h4" /></svg>
+              <svg viewBox="0 0 16 16"><path d="M9.5 2.5H4.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V6zM9.5 2.5V6h3.5M6.5 9.5l1.5 1.5 2.5-3" /></svg>
             </button>
             <button
               class="icon-btn"
-              :title="`新建文件夹（位置：${dirLabel}）`"
-              aria-label="新建文件夹"
-              @click="newDir(store.selectedDir)"
+              :class="{ on: finder.view === 'search' }"
+              :title="finder.view === 'files' ? '项目内搜索（Cmd+Shift+F）' : '返回文件树'"
+              :aria-label="finder.view === 'files' ? '项目内搜索' : '返回文件树'"
+              @click="toggleLeftView"
             >
-              <svg viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.4 1.5h4.8A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5zM8 7v4M6 9h4" /></svg>
+              <svg v-if="finder.view === 'files'" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" /></svg>
+              <svg v-else viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.4 1.5h4.8A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" /></svg>
             </button>
           </div>
         </div>
-        <div class="tree-scroll">
+        <div v-if="finder.view === 'files'" class="tree-scroll">
           <FileTree path="" :depth="0" />
         </div>
+        <SearchPanel v-else />
         <div
           class="left-resizer"
           title="拖拽调整宽度，双击恢复默认"
@@ -267,6 +346,20 @@ watch(
 
       <main class="main">
         <EditorPane />
+        <ResultsDrawer />
+        <QuickOpen />
+        <div v-if="store.notice" class="notice" :class="'notice-' + noticeKind" role="alert">
+          <span v-if="noticeKind !== 'info'" class="notice-icon">
+            <svg viewBox="0 0 16 16"><path d="M8 2.5 14 13H2z" /><path d="M8 6.5v3M8 11.2v.1" /></svg>
+          </span>
+          <div class="notice-text">
+            <b>{{ noticeHead }}</b>
+            <span v-if="noticeTail" class="notice-tail">{{ noticeTail }}</span>
+          </div>
+          <button class="notice-close" aria-label="关闭" @click="store.notice = ''">
+            <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
       </main>
 
       <aside v-if="!store.sideCollapsed" class="side" :class="{ dragging: rDragging }" :style="sideStyle">
@@ -284,7 +377,6 @@ watch(
     </div>
 
     <ContextMenu />
-    <div v-if="store.notice" class="notice">{{ store.notice }}</div>
   </div>
 </template>
 

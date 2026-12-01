@@ -29,7 +29,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </button>
       <hr />
       <button :disabled="store.menu.ghost" @click="act((m) => rename(m.path))">重命名</button>
-      <button @click="act((m) => revert(m.path))">回退修改</button>
+      <button v-if="store.repo?.isGit" @click="act((m) => revert(m.path))">回退修改</button>
       <button class="danger" :disabled="store.menu.ghost" @click="act((m) => trash(m.path))">
         删除（移到废纸篓）
       </button>

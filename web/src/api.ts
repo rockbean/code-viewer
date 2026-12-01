@@ -33,6 +33,8 @@ export interface RepoInfo {
   root: string
   branch: string
   hasCommits: boolean
+  isGit: boolean
+  warning?: string
 }
 
 export interface ShowResult {
@@ -57,6 +59,26 @@ export interface CommitDetail {
   body: string
   files: CommitFile[]
   diff: string
+}
+
+export interface FilesResponse {
+  entries: { path: string; isDir: boolean }[]
+  truncated: boolean
+}
+
+// One content-search hit. Before and after are already cut to 40 characters.
+export interface SearchHit {
+  path: string
+  line: number
+  col: number
+  before: string
+  match: string
+  after: string
+}
+
+export interface SearchResponse {
+  results: SearchHit[]
+  truncated: boolean
 }
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
@@ -95,6 +117,12 @@ export const api = {
   commitDetail: (hash: string, path = '') =>
     call<CommitDetail>(`/api/commit-detail?hash=${q(hash)}${path ? `&path=${q(path)}` : ''}`),
   status: () => call<Status>('/api/status'),
+  files: (dirs: boolean) => call<FilesResponse>(`/api/files?dirs=${dirs ? '1' : '0'}`),
+  search: (p: { q: string; regex: boolean; caseSensitive: boolean; word: boolean }) =>
+    call<SearchResponse>(
+      '/api/search?' +
+        new URLSearchParams({ q: p.q, regex: p.regex ? '1' : '0', case: p.caseSensitive ? '1' : '0', word: p.word ? '1' : '0' }).toString(),
+    ),
   log: (n = 100, path = '') =>
     call<Commit[]>(`/api/log?n=${n}${path ? `&path=${q(path)}` : ''}`),
   stage: (action: 'stage' | 'unstage', paths: string[]) =>

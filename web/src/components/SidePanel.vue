@@ -10,11 +10,11 @@ import { store } from '../store'
       <div class="section-title">Markdown 渲染</div>
       <MarkdownView />
     </section>
-    <section v-if="store.gitOn" class="side-section">
+    <section v-if="store.gitOn && store.repo?.isGit" class="side-section">
       <div class="section-title">Git</div>
       <GitSection />
     </section>
-    <p v-if="!store.mdOn && !store.gitOn" class="muted pad center">
+    <p v-if="!store.mdOn && !(store.gitOn && store.repo?.isGit)" class="muted pad center">
       点击顶部工具栏的按钮打开 Markdown 渲染或 Git 面板
     </p>
   </div>

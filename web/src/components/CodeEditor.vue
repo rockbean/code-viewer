@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { EditorState, Compartment, type Extension } from '@codemirror/state'
 import { EditorView, keymap, type ViewUpdate } from '@codemirror/view'
 import { basicSetup } from 'codemirror'
@@ -8,14 +8,18 @@ import { LanguageDescription } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { json } from '@codemirror/lang-json'
 import { xml } from '@codemirror/lang-xml'
+import { search } from '@codemirror/search'
+import { createFindPanel } from './find-panel'
+import type { Jump } from '../search'
 
 const props = withDefaults(
-  defineProps<{ modelValue: string; path: string; dark: boolean; readonly?: boolean }>(),
-  { readonly: false },
+  defineProps<{ modelValue: string; path: string; dark: boolean; readonly?: boolean; jump?: Jump | null }>(),
+  { readonly: false, jump: null },
 )
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
   (e: 'save'): void
+  (e: 'jumped', seq: number): void
 }>()
 
 const host = ref<HTMLDivElement | null>(null)
@@ -66,6 +70,22 @@ function applyLanguage(p: string) {
   })
 }
 
+// Selects the match from a project-search jump. Columns count characters, not UTF-16 units.
+function applyJump() {
+  const j = props.jump
+  if (!j || !view || j.path !== props.path) return
+  const doc = view.state.doc
+  const line = doc.line(Math.min(Math.max(j.line, 1), doc.lines))
+  const start = Array.from(line.text).slice(0, Math.max(0, j.col - 1)).join('').length
+  const from = line.from + start
+  const to = Math.min(line.to, from + j.len)
+  view.dispatch({
+    selection: { anchor: from, head: to },
+    effects: EditorView.scrollIntoView(from, { y: 'center' }),
+  })
+  emit('jumped', j.seq)
+}
+
 onMounted(() => {
   if (!host.value) return
   view = new EditorView({
@@ -74,6 +94,7 @@ onMounted(() => {
       doc: props.modelValue,
       extensions: [
         basicSetup,
+        search({ top: true, createPanel: createFindPanel }),
         langConf.of([]),
         themeConf.of(themeExt(props.dark)),
         roConf.of(EditorState.readOnly.of(props.readonly)),
@@ -93,6 +114,8 @@ onMounted(() => {
     }),
   })
   applyLanguage(props.path)
+  // A jump that opened this file is applied once the editor exists.
+  void nextTick(applyJump)
 })
 
 // External value changes (file reloaded, another version picked) replace the document.
@@ -105,7 +128,10 @@ watch(
   },
 )
 
-watch(() => props.path, (p) => applyLanguage(p))
+watch(
+  () => props.path,
+  (p) => applyLanguage(p),
+)
 
 watch(
   () => props.dark,
@@ -115,6 +141,12 @@ watch(
 watch(
   () => props.readonly,
   (ro) => view?.dispatch({ effects: roConf.reconfigure(EditorState.readOnly.of(ro)) }),
+)
+
+// A new jump in the same file (a different hit was picked) is applied after the DOM settles.
+watch(
+  () => props.jump?.seq,
+  () => void nextTick(applyJump),
 )
 
 onBeforeUnmount(() => {

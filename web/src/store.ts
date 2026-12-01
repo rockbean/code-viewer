@@ -1,6 +1,8 @@
 import { reactive } from 'vue'
 import { api, type Change, type Commit, type RepoInfo } from './api'
 
+export type NoticeKind = 'error' | 'warning' | 'info'
+
 export interface MenuState {
   x: number
   y: number
@@ -40,6 +42,7 @@ export const store = reactive({
   gitOn: localStorage.getItem('cv-git-on') !== '0', // Git section
   liveContent: '', // centre editor text including unsaved edits (feeds the preview)
   notice: '',
+  noticeKind: 'info' as NoticeKind,
 })
 
 export function errorMessage(e: unknown): string {
@@ -47,10 +50,13 @@ export function errorMessage(e: unknown): string {
 }
 
 let noticeTimer: number | undefined
-export function notify(msg: string) {
+// Errors are the default. Warnings auto-hide after 5 s (no pause on hover); errors stay 8 s.
+const NOTICE_MS: Record<NoticeKind, number> = { error: 8000, warning: 5000, info: 3000 }
+export function notify(msg: string, kind: NoticeKind = 'error') {
   store.notice = msg
+  store.noticeKind = kind
   window.clearTimeout(noticeTimer)
-  noticeTimer = window.setTimeout(() => (store.notice = ''), 4000)
+  noticeTimer = window.setTimeout(() => (store.notice = ''), NOTICE_MS[kind])
 }
 
 // ---- paths -----------------------------------------------------------------
@@ -74,7 +80,18 @@ export function isMarkdown(path: string): boolean {
 
 // ---- git state ---------------------------------------------------------------
 
+// True when the open folder is inside a git work tree. Git features follow this flag.
+export function gitEnabled(): boolean {
+  return store.repo?.isGit === true
+}
+
 export async function refreshGit() {
+  if (!gitEnabled()) {
+    store.changes = []
+    store.commits = []
+    store.gitVersion++
+    return
+  }
   try {
     const s = await api.status()
     store.changes = s.changes
@@ -97,6 +114,7 @@ export async function loadRepo() {
   await refreshGit()
   store.treeVersion++
   await openDefaultFile()
+  if (store.repo?.warning) notify(store.repo.warning, 'warning')
 }
 
 // On opening a repo: open README, else README.md, else no file.

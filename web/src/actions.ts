@@ -11,6 +11,7 @@ import {
   loadRepo,
   refreshGit,
   reveal,
+  gitEnabled,
 } from './store'
 
 // Discarding unsaved edits needs the user's consent. Returns false to abort.
@@ -45,7 +46,7 @@ async function fsOp(action: string, path: string, newPath: string, done: string)
   let ok = false
   try {
     await api.fs(action, path, newPath)
-    notify(done)
+    notify(done, 'info')
     ok = true
   } catch (e) {
     notify(errorMessage(e))
@@ -92,6 +93,10 @@ export async function trash(path: string) {
 }
 
 export async function revert(path: string) {
+  if (!gitEnabled()) {
+    notify('此目录不是 git 仓库，无法回退')
+    return
+  }
   const msg =
     `回退 ${path}？\n` +
     '已跟踪的文件会恢复到 HEAD，未提交的修改将丢失；\n' +
@@ -113,5 +118,8 @@ export async function openRepo() {
   }
   store.selected = ''
   await loadRepo()
-  notify('已打开仓库')
+  // A warning raised while opening stays on screen; do not replace it with the info line.
+  if (!store.repo?.warning) {
+    notify(store.repo?.isGit ? '已打开仓库' : '已打开普通文件夹（非 git 仓库，git 功能已关闭）', 'info')
+  }
 }

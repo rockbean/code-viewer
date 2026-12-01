@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { api, type FileContent } from '../api'
 import { store, setDirty, notify, errorMessage, refreshGit } from '../store'
+import { finder, clearJump, type Jump } from '../search'
 import CodeEditor from './CodeEditor.vue'
 
 // Centre pane: always shows the workspace copy of the selected file.
@@ -10,6 +11,15 @@ const content = ref('')
 const loaded = ref(false)
 const error = ref('')
 const dirty = ref(false)
+
+// The pending jump, only while it belongs to the open file.
+const pendingJump = computed<Jump | null>(() =>
+  finder.jump && finder.jump.path === store.selected ? finder.jump : null,
+)
+
+function onJumped(seq: number) {
+  clearJump(seq)
+}
 
 function recomputeDirty() {
   dirty.value = loaded.value && content.value !== original.value
@@ -48,15 +58,26 @@ async function save() {
     await api.saveFile(store.selected, text)
     original.value = text
     recomputeDirty()
-    notify('已保存')
+    notify('已保存', 'info')
     await refreshGit()
   } catch (e) {
     notify(errorMessage(e))
   }
 }
 
-watch(() => store.selected, (p) => load(p), { immediate: true })
-watch(() => store.fileVersion, () => load(store.selected))
+watch(
+  () => store.selected,
+  (p) => {
+    load(p)
+    // A jump left over from another file must not fire when this file opens later.
+    if (finder.jump && finder.jump.path !== p) finder.jump = null
+  },
+  { immediate: true },
+)
+watch(
+  () => store.fileVersion,
+  () => load(store.selected),
+)
 
 // Unsaved-edit guard: a window close or reload also warns.
 function beforeUnload(e: BeforeUnloadEvent) {
@@ -74,13 +95,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
         <!-- Red dot right after the file name: unsaved edits. It disappears after a save. -->
         <span v-if="dirty" class="dirty-dot" title="未保存" aria-label="未保存" />
       </div>
-      <button
-        class="icon-btn"
-        :disabled="!dirty"
-        title="保存（⌘S）"
-        aria-label="保存"
-        @click="save"
-      >
+      <button class="icon-btn" :disabled="!dirty" title="保存（⌘S）" aria-label="保存" @click="save">
         <svg viewBox="0 0 16 16">
           <path d="M3 2.5h8.5L13.5 4.5V13a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3A.5.5 0 0 1 3 2.5z" />
           <path d="M5 2.5v3.5h5V2.5M5 13.5V9.5h6v4" />
@@ -97,8 +112,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
       :model-value="content"
       :path="store.selected"
       :dark="store.dark"
+      :jump="pendingJump"
       @update:model-value="onEdit"
       @save="save"
+      @jumped="onJumped"
     />
   </div>
 </template>

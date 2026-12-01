@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { api, type TreeEntry } from '../api'
 import {
   store,
@@ -59,6 +59,8 @@ function badge(r: Row): string {
 }
 
 function onClick(r: Row) {
+  // A user click ends any pending reveal, so it cannot re-open folders later.
+  store.revealDir = ''
   store.cursor = { path: r.path, isDir: r.isDir, ghost: r.ghost }
   if (r.isDir) {
     expanded.value[r.path] = !expanded.value[r.path]
@@ -68,17 +70,31 @@ function onClick(r: Row) {
   }
 }
 
-// After an insert, expand every folder on the way to the target folder.
-watch(
-  () => store.revealSeq,
-  () => {
-    const target = store.revealDir
-    for (const r of rows.value) {
-      if (r.isDir && (target === r.path || target.startsWith(r.path + '/'))) expanded.value[r.path] = true
+// Reveal works level by level. Each FileTree expands the folders on the way to the
+// target that it can see. The target stays pending until its own row appears, so a
+// child tree that loads later can still finish the job.
+function applyReveal() {
+  const target = store.revealDir
+  if (!target) return
+  let found = false
+  for (const r of rows.value) {
+    if (!r.isDir || r.ghost) continue
+    if (target === r.path) {
+      found = true
+      expanded.value[r.path] = true
+    } else if (target.startsWith(r.path + '/')) {
+      expanded.value[r.path] = true
     }
-  },
-)
+  }
+  if (found) {
+    store.revealDir = ''
+    void nextTick(() => {
+      document.querySelector(`[data-path="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'center' })
+    })
+  }
+}
 
+watch([rows, () => store.revealSeq], applyReveal)
 watch(() => store.treeVersion, load)
 onMounted(load)
 </script>
@@ -97,6 +113,7 @@ onMounted(load)
         }"
         :style="{ paddingLeft: depth * 14 + 10 + 'px' }"
         :title="r.path"
+        :data-path="r.path"
         @click="onClick(r)"
         @contextmenu.prevent="openMenu($event, r.path, r.isDir, r.ghost)"
       >
@@ -117,6 +134,7 @@ onMounted(load)
             <svg viewBox="0 0 16 16"><path d="M10.5 2.5l3 3L6 13H3v-3z" /></svg>
           </button>
           <button
+            v-if="store.repo?.isGit"
             type="button"
             class="row-btn"
             tabindex="-1"
