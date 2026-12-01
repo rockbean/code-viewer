@@ -186,15 +186,15 @@ func serverRequestReply(method string, id any, params any) []byte {
 
 // prepareClientMessage checks one message from the browser before it reaches the server.
 // It returns the bytes to send, or an error reply for the browser when the message has an id.
-func prepareClientMessage(raw []byte, root string) ([]byte, []byte, error) {
+func prepareClientMessage(raw []byte, repoRoot, sessionRoot string) ([]byte, []byte, error) {
 	msg, err := decodeJSON(raw)
 	if err != nil {
 		return nil, nil, errors.New("非法的 JSON-RPC 消息")
 	}
 	if method, _ := msg["method"].(string); method == "initialize" {
-		pinRoot(msg, root)
+		pinRoot(msg, sessionRoot)
 	}
-	if err := checkURIs(msg["params"], root); err != nil {
+	if err := checkURIs(msg["params"], repoRoot); err != nil {
 		if id, ok := msg["id"]; ok {
 			return nil, errorReply(id, -32602, err.Error()), err
 		}
@@ -229,6 +229,10 @@ func serverMessageAction(raw []byte, root string) ([]byte, []byte, bool) {
 	res, ok := msg["result"]
 	if !ok {
 		return raw, nil, false
+	}
+	// The reply to the backend's own shutdown request is not for the browser.
+	if id, _ := msg["id"].(string); id == "cv-shutdown" {
+		return nil, nil, true
 	}
 	filtered, keep := filterLocations(res, root)
 	if !keep {

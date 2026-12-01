@@ -2,6 +2,74 @@
 
 状态：已审阅通过。后端已完成并推送；前端 LSP 客户端已确认引入 `@codemirror/lsp-client`。
 
+## 工作区根（按语言自动确定）
+
+### 问题
+
+语言服务器依赖项目的构建入口，例如 Swift 的 `.xcodeproj` / `.xcworkspace` / `Package.swift`，C/C++ 的 `compile_commands.json`，Go 的 `go.mod`。这些入口可能不在仓库根目录（例如 Xcode 工程位于 `Example/`）。把仓库根当作工作区，会导致服务器找不到构建目标，同文件的符号也返回空结果。
+
+### 规则
+
+- 对每个文件，从文件所在目录开始向上查找，遇到该语言的构建标记即停止，把该目录作为工作区根。
+- 查找不会越过仓库根。找不到标记时，工作区根为仓库根。
+- 标记表（后端 `server/lsp_root.go` 中维护）：
+  - `go`：`go.mod`
+  - `swift`：`Package.swift`，或名称以 `.xcworkspace` / `.xcodeproj` 结尾的目录
+  - `c`、`cpp`、`objc`、`objcpp`：`compile_commands.json`
+  - `rust`：`Cargo.toml`
+  - `java`：`pom.xml`、`build.gradle`、`build.gradle.kts`、`settings.gradle`、`settings.gradle.kts`
+  - `typescript`、`javascript`：`tsconfig.json`、`jsconfig.json`、`package.json`
+
+### 影响
+
+- 语言服务器按"语言 + 工作区根"区分：每个组合一个进程，计入同一个上限（4 个）。
+- 后端的进程表、崩溃计数、状态检查都以该组合为键。
+- `initialize` 的 `rootUri` 固定为该工作区根，仍在仓库之内。URI 校验仍以仓库根为边界。
+- 前端按同样的组合缓存客户端。打开文件时先请求 `/api/lsp/status?lang=&path=`，它返回工作区根，然后才创建编辑器的 LSP 扩展。
+- WebSocket 连接带上 `root` 参数（仓库内的相对路径，后端校验其为目录且在仓库之内）。
+
+## 连接状态面板
+
+### 目的
+
+用户打开某种语言的文件时，能直观看到该语言的语言服务是否可用。连接失败时，给出原因和安装方法，而不是只显示浏览器的 "WebSocket connection failed"。
+
+### 范围
+
+- 只显示当前文件语言对应的服务，不显示其他语言。
+- 打开文件时检查一次；之后随 WebSocket 连接状态变化更新（连接中、已连接、断开、失败）。不做定时轮询。
+
+### 状态
+
+| 状态 | 含义 | 面板显示 |
+|---|---|---|
+| `unknown` | 尚未检查 | 灰色圆点，"检查中" |
+| `ready` | 程序已找到，可以启动 | 灰色圆点，"未启动" |
+| `connecting` | WebSocket 连接中 | 黄色圆点，"连接中" |
+| `connected` | 会话已建立 | 绿色圆点，"已连接" |
+| `missing` | 白名单中的程序未安装 | 红色圆点，"未安装"，点击弹出安装说明 |
+| `busy` | 同一语言已被其他编辑页占用 | 黄色圆点，"已被占用" |
+| `limit` | 同时运行的服务数量达上限 | 黄色圆点，"数量已达上限" |
+| `crashed` | 连续崩溃，已暂停 | 红色圆点，"已暂停"，点击查看说明 |
+| `error` | 其他启动或连接错误 | 红色圆点，"错误"，点击查看原因 |
+
+### 后端接口
+
+`GET /api/lsp/status?lang=<key>`
+
+- 只读检查，不建立 WebSocket，也不启动语言服务进程。
+- 检查顺序：语言键是否在白名单中；程序是否在 `PATH` 中；是否因崩溃被暂停；是否被其他会话占用；数量是否已达上限。
+- 响应：`{"state": "...", "message": "...", "hint": "..."}`。`hint` 直接取自白名单，不在前端另写。
+- 只接受本机 Host 和 Origin，与 WebSocket 端点相同。
+
+### 安装说明
+
+点击 `missing` 或 `error` 状态时，弹出的说明使用白名单里的 `hint` 字段，它是唯一来源。
+
+### 与 WebSocket 的关系
+
+WebSocket 连接失败时，后端升级前的拒绝（非白名单、被占用、数量上限、Origin 不合法）用 HTTP 状态码和 JSON 正文返回原因，前端据此更新状态。这要求 `/api/lsp` 在升级前返回 JSON 错误，而不是直接关闭连接。
+
 ## 前端 LSP 客户端：引入 `@codemirror/lsp-client`
 
 理由（依赖约定见 AGENTS.md）：

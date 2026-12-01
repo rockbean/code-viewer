@@ -16,7 +16,9 @@ const BY_EXT: Record<string, LangInfo> = {
   cjs: { key: 'javascript', languageId: 'javascript' },
   jsx: { key: 'javascript', languageId: 'javascriptreact' },
   c: { key: 'c', languageId: 'c' },
-  h: { key: 'c', languageId: 'c' },
+  // Headers are parsed as C++: the C++ parts of a mixed project resolve, and plain C
+  // headers still read fine as C++. A pure C project may see occasional misses.
+  h: { key: 'cpp', languageId: 'cpp' },
   cc: { key: 'cpp', languageId: 'cpp' },
   cpp: { key: 'cpp', languageId: 'cpp' },
   cxx: { key: 'cpp', languageId: 'cpp' },

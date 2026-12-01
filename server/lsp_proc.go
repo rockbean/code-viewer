@@ -1,5 +1,6 @@
 // Language server processes: start, framing (Content-Length), one owner at a time,
-// idle reaping, and restart backoff after crashes.
+// idle reaping, and restart backoff after crashes. A server is keyed by language and
+// workspace root (see lsp_root.go).
 package main
 
 import (
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,9 +32,16 @@ var lspBackoff = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
 var lspLookPath = exec.LookPath
 
 var lspMu sync.Mutex
+
+// The maps below are keyed by lspKey: one server per language and workspace root.
 var lspProcs = map[string]*lspProc{}
 var lspCrashes = map[string]int{}
 var lspLastCrash = map[string]time.Time{}
+
+// lspKey names one server: a language and the workspace root it runs in.
+func lspKey(lang, root string) string {
+	return lang + "\x00" + root
+}
 
 // tailBuf keeps the last few kilobytes written to it, for error messages.
 type tailBuf struct {
@@ -59,7 +68,9 @@ func (t *tailBuf) String() string {
 
 // lspProc is one running language server. At most one browser session owns it.
 type lspProc struct {
+	key      string
 	lang     string
+	absRoot  string // the workspace root as an absolute folder
 	cmd      *exec.Cmd
 	stdin    io.WriteCloser
 	wmu      sync.Mutex
@@ -168,8 +179,8 @@ func (p *lspProc) stop() {
 	}
 }
 
-// startLSP launches the whitelisted server for lang with the repository as its working directory.
-func startLSP(lang, root string) (*lspProc, error) {
+// startLSP launches the whitelisted server for lang inside absRoot.
+func startLSP(lang, key, absRoot string) (*lspProc, error) {
 	spec, ok := lspWhitelist[lang]
 	if !ok {
 		return nil, &lspError{code: "unknown", message: "不支持的语言：" + lang}
@@ -179,7 +190,7 @@ func startLSP(lang, root string) (*lspProc, error) {
 		return nil, &lspError{code: "missing", message: spec.name + " 未安装", hint: spec.hint}
 	}
 	cmd := exec.Command(exe, spec.args...)
-	cmd.Dir = root
+	cmd.Dir = absRoot
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -189,7 +200,9 @@ func startLSP(lang, root string) (*lspProc, error) {
 		return nil, err
 	}
 	p := &lspProc{
+		key:     key,
 		lang:    lang,
+		absRoot: absRoot,
 		cmd:     cmd,
 		stdin:   stdin,
 		out:     make(chan []byte, 256),
@@ -211,25 +224,25 @@ func lspNoteCrash(p *lspProc) {
 	lspMu.Lock()
 	defer lspMu.Unlock()
 	if time.Since(p.started) > lspCrashReset {
-		lspCrashes[p.lang] = 0
+		lspCrashes[p.key] = 0
 	}
-	lspCrashes[p.lang]++
-	lspLastCrash[p.lang] = time.Now()
+	lspCrashes[p.key]++
+	lspLastCrash[p.key] = time.Now()
 }
 
 // lspWaitAfterCrash applies the restart backoff. It returns an error once the
 // server has crashed lspCrashLimit times in a row and the wait has not passed yet.
-func lspWaitAfterCrash(lang string) error {
+func lspWaitAfterCrash(key string) error {
 	lspMu.Lock()
-	n := lspCrashes[lang]
-	last := lspLastCrash[lang]
+	n := lspCrashes[key]
+	last := lspLastCrash[key]
 	lspMu.Unlock()
 	if n == 0 {
 		return nil
 	}
 	if time.Since(last) > lspCrashWait {
 		lspMu.Lock()
-		lspCrashes[lang] = 0
+		lspCrashes[key] = 0
 		lspMu.Unlock()
 		return nil
 	}
@@ -240,33 +253,34 @@ func lspWaitAfterCrash(lang string) error {
 	return nil
 }
 
-// lspAttach gives one session exclusive use of the server for lang.
-// A server left over from an earlier session is restarted, because the LSP
-// initialize handshake can only happen once per process.
-func lspAttach(lang string) (*lspProc, error) {
-	root := currentRepo()
-	if err := lspWaitAfterCrash(lang); err != nil {
+// lspAttach gives one session exclusive use of the server for lang in workspace root.
+// A server left over from an earlier session is restarted, because the LSP initialize
+// handshake can only happen once per process.
+func lspAttach(lang, root string) (*lspProc, error) {
+	key := lspKey(lang, root)
+	abs := filepath.Join(currentRepo(), filepath.FromSlash(root))
+	if err := lspWaitAfterCrash(key); err != nil {
 		return nil, err
 	}
 	lspMu.Lock()
 	defer lspMu.Unlock()
-	if p := lspProcs[lang]; p != nil {
+	if p := lspProcs[key]; p != nil {
 		if p.attached && !p.hasExited() {
-			return nil, &lspError{code: "busy", message: "该语言已有一个编辑页在使用语言服务器", hint: "关闭其他编辑页后重试"}
+			return nil, &lspError{code: "busy", message: "该语言服务在这个工作区已被其他编辑页占用", hint: "关闭其他编辑页后重试"}
 		}
-		delete(lspProcs, lang)
+		delete(lspProcs, key)
 		go p.stop()
 	}
 	if len(lspProcs) >= lspMaxProcs && !evictIdleLocked() {
 		return nil, &lspError{code: "limit", message: "语言服务器数量已达上限", hint: "关闭不用的语言的编辑页后重试"}
 	}
-	p, err := startLSP(lang, root)
+	p, err := startLSP(lang, key, abs)
 	if err != nil {
 		return nil, err
 	}
 	p.attached = true
 	p.lastUsed = time.Now()
-	lspProcs[lang] = p
+	lspProcs[key] = p
 	return p, nil
 }
 
@@ -275,12 +289,12 @@ func lspAttach(lang string) (*lspProc, error) {
 func evictIdleLocked() bool {
 	var victim string
 	var oldest time.Time
-	for lang, p := range lspProcs {
+	for key, p := range lspProcs {
 		if p.attached && !p.hasExited() {
 			continue
 		}
 		if victim == "" || p.lastUsed.Before(oldest) {
-			victim = lang
+			victim = key
 			oldest = p.lastUsed
 		}
 	}
@@ -307,11 +321,11 @@ func lspReap() {
 	defer t.Stop()
 	for range t.C {
 		lspMu.Lock()
-		for lang, p := range lspProcs {
+		for key, p := range lspProcs {
 			if p.attached || time.Since(p.lastUsed) < lspIdle {
 				continue
 			}
-			delete(lspProcs, lang)
+			delete(lspProcs, key)
 			go p.stop()
 		}
 		lspMu.Unlock()
@@ -322,8 +336,8 @@ func lspReap() {
 func lspStopAll() {
 	lspMu.Lock()
 	defer lspMu.Unlock()
-	for lang, p := range lspProcs {
-		delete(lspProcs, lang)
+	for key, p := range lspProcs {
+		delete(lspProcs, key)
 		go p.stop()
 	}
 	lspCrashes = map[string]int{}

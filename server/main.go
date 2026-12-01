@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,8 +81,12 @@ func main() {
 	repo := flag.String("repo", ".", "path to the git repository")
 	addr := flag.String("addr", "127.0.0.1:8765", "listen address (keep it on localhost)")
 	debug := flag.Bool("debug", false, "log every API request and git command")
+	token := flag.String("token", os.Getenv("CV_TOKEN"), "access token; required when -addr is not a loopback address (prefer CV_TOKEN, so it stays out of the process list)")
 	flag.Parse()
 	debugMode = *debug
+	if err := setupAuth(*addr, *token); err != nil {
+		log.Fatal(err)
+	}
 
 	abs, err := filepath.Abs(expandHome(*repo))
 	if err != nil {
@@ -109,6 +114,7 @@ func main() {
 	mux.HandleFunc("/api/files", handleFiles)
 	mux.HandleFunc("/api/search", handleSearch)
 	mux.HandleFunc("/api/lsp", handleLSP)
+	mux.HandleFunc("/api/lsp/status", handleLSPStatus)
 	mux.HandleFunc("/api/show", gitOnly(handleShow))
 	mux.HandleFunc("/api/revs", gitOnly(handleRevs))
 	mux.HandleFunc("/api/status", gitOnly(handleStatus))
@@ -120,16 +126,32 @@ func main() {
 	mux.Handle("/", http.FileServer(http.FS(sub)))
 
 	log.Printf("code-viewer: repo=%s  open http://%s", root, *addr)
-	log.Fatal(http.ListenAndServe(*addr, logRequests(mux)))
+	if authToken != "" {
+		log.Printf("access token enabled; open http://%s/?token=<your token>", *addr)
+	}
+	log.Fatal(http.ListenAndServe(*addr, guard(logRequests(mux))))
 }
 
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if debugMode {
-			log.Printf("%s %s", r.Method, r.URL.RequestURI())
+			log.Printf("%s %s", r.Method, redactToken(r.URL))
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// redactToken returns the request target with the token parameter replaced, so a
+// debug log never holds a credential.
+func redactToken(u *url.URL) string {
+	if !u.Query().Has("token") {
+		return u.RequestURI()
+	}
+	c := *u
+	q := c.Query()
+	q.Set("token", "REDACTED")
+	c.RawQuery = q.Encode()
+	return c.RequestURI()
 }
 
 // ---- helpers -------------------------------------------------------------

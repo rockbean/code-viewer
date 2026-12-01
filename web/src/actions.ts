@@ -120,8 +120,6 @@ export async function openRepo() {
   }
   store.selected = ''
   await loadRepo()
-  // A warning raised while opening stays on screen; do not replace it with the info line.
-  if (!store.repo?.warning) {
-    notify(store.repo?.isGit ? '已打开仓库' : '已打开普通文件夹（非 git 仓库，git 功能已关闭）', 'info')
-  }
+  // Success is silent: the tree and the title already show the repository. A warning
+  // from opening is shown by loadRepo, and a failure by the catch above.
 }

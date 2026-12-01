@@ -47,7 +47,12 @@ export const store = reactive({
 })
 
 export function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
+  if (e instanceof Error) return e.message
+  // The LSP library rejects with plain objects that carry a message; show that text.
+  if (e && typeof e === 'object' && 'message' in e && typeof (e as { message: unknown }).message === 'string') {
+    return (e as { message: string }).message
+  }
+  return String(e)
 }
 
 let noticeTimer: number | undefined

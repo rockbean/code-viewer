@@ -110,7 +110,7 @@ func TestValidateURI(t *testing.T) {
 func TestPrepareRejectsOutsideDocument(t *testing.T) {
 	root := t.TempDir()
 	raw := []byte(`{"jsonrpc":"2.0","id":9,"method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///etc/hosts"}}}`)
-	out, reply, err := prepareClientMessage(raw, root)
+	out, reply, err := prepareClientMessage(raw, root, root)
 	if err == nil || out != nil {
 		t.Fatalf("expected rejection, got out=%s err=%v", out, err)
 	}
@@ -197,14 +197,14 @@ func TestLSPSession(t *testing.T) {
 	defer func() { lspLookPath = exec.LookPath }()
 	t.Setenv("CV_FAKE_LSP", "1")
 
-	p, err := lspAttach("go")
+	p, err := lspAttach("go", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	send := func(raw []byte) {
 		t.Helper()
-		out, reply, err := prepareClientMessage(raw, root)
+		out, reply, err := prepareClientMessage(raw, root, root)
 		if err != nil || reply != nil {
 			t.Fatalf("client message rejected: err=%v reply=%s", err, reply)
 		}
@@ -276,7 +276,7 @@ func TestLSPSession(t *testing.T) {
 	lspDetach(p)
 
 	// The first crash waits lspBackoff[0] (1s) before the server starts again.
-	p2, err := lspAttach("go")
+	p2, err := lspAttach("go", "")
 	if err != nil {
 		t.Fatalf("restart after crash failed: %v", err)
 	}

@@ -22,8 +22,9 @@ const props = withDefaults(
     readonly?: boolean
     jump?: Jump | null
     lsp?: boolean
+    lspRoot?: string | null // workspace root from the status check; null until it is known
   }>(),
-  { readonly: false, jump: null, lsp: false },
+  { readonly: false, jump: null, lsp: false, lspRoot: null },
 )
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
@@ -116,7 +117,7 @@ onMounted(() => {
                 { key: 'Ctrl-=', run: () => { goForward(); return true } },
               ]),
             ),
-        props.lsp ? lspExtension(props.path) : [],
+        props.lsp && props.lspRoot !== null ? lspExtension(props.path, props.lspRoot) : [],
         langConf.of([]),
         themeConf.of(themeExt(props.dark)),
         roConf.of(EditorState.readOnly.of(props.readonly)),

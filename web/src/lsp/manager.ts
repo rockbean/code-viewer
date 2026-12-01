@@ -4,6 +4,7 @@ import { EditorView, keymap, type ViewUpdate } from '@codemirror/view'
 import { store, notify } from '../store'
 import { openTransport, type CvError, type CvTransport } from './transport'
 import { langForPath } from './lang'
+import { setLspState, lspStatus } from './status'
 import { gotoDefinition, findReferences, closeRefPanel } from './nav'
 
 // One LSP client per language, shared by every editor of that language. The backend
@@ -56,7 +57,6 @@ class CvWorkspace extends Workspace {
       if (!view || !plugin) continue
       const changes = plugin.unsyncedChanges
       if (!changes.empty) {
-        console.debug('[lsp] syncFiles', { uri: file.uri, oldVersion: file.version, newVersion: file.version + 1, chars: view.state.doc.length })
         out.push({ changes, file, prevDoc: file.doc })
         file.doc = view.state.doc
         file.version++
@@ -71,6 +71,9 @@ const WARNING_CODES = new Set(['missing', 'busy', 'limit'])
 
 function reportError(e: CvError) {
   const msg = e.hint ? `${e.message}：${e.hint}` : e.message
+  // The status panel shows the same reason, so the two never disagree.
+  const state = e.code === 'missing' ? 'missing' : e.code === 'busy' ? 'busy' : e.code === 'limit' ? 'limit' : e.code === 'crashed' ? 'crashed' : 'error'
+  setLspState(lspStatus.lang, state, e.message, e.hint ?? '')
   notify(msg, WARNING_CODES.has(e.code) ? 'warning' : 'error')
 }
 
@@ -88,22 +91,31 @@ function startTimer() {
   }, 300)
 }
 
-function ensure(lang: string): Entry {
-  const have = entries.get(lang)
+// One client per language and workspace root. The key is "lang|root", so two build roots
+// of the same language (for example two Xcode projects in one repository) do not share a server.
+function clientKey(lang: string, root: string): string {
+  return `${lang}|${root}`
+}
+
+function ensure(lang: string, root: string): Entry {
+  const key = clientKey(lang, root)
+  const have = entries.get(key)
   if (have) return have
-  const root = store.repo?.root ?? ''
+  setLspState(lang, 'connecting', '连接中…')
+  const absRoot = root ? `${store.repo?.root ?? ''}/${root}` : (store.repo?.root ?? '')
   const transport: CvTransport = openTransport(
     lang,
+    root,
     reportError,
     () => {
       // The socket closed (server exited, repository changed, or refused). Forget the
       // entry so the next file of this language starts a fresh session.
-      if (entries.get(lang)?.transport === transport) entries.delete(lang)
+      if (entries.get(key)?.transport === transport) entries.delete(key)
       client.disconnect()
     },
   )
   const client = new LSPClient({
-    rootUri: fileURI(root),
+    rootUri: fileURI(absRoot),
     timeout: 10000,
     workspace: (c) => new CvWorkspace(c),
     notificationHandlers: {
@@ -120,19 +132,27 @@ function ensure(lang: string): Entry {
     },
   })
   client.connect(transport)
-  console.debug('[lsp] connect', { lang })
+  void client.initializing.then(() => setLspState(lang, 'connected', '已连接'))
+  // A file opened before the handshake finished was not sent to the server: openFile
+  // only sends didOpen once serverCapabilities is set. Send those now, once the server is ready.
+  void client.initializing.then(() => {
+    const ws = client.workspace as CvWorkspace
+    for (const f of ws.files) {
+      client.didOpen(f)
+    }
+  })
   const entry: Entry = { client, transport }
-  entries.set(lang, entry)
+  entries.set(key, entry)
   startTimer()
   return entry
 }
 
 // The extension an editor needs for its file: the LSP plugin, F12 and Shift+F12.
 // Returns nothing for languages without a server, or when no repository is open.
-export function lspExtension(path: string): Extension {
+export function lspExtension(path: string, root: string): Extension {
   const info = langForPath(path)
   if (!info || !store.repo) return []
-  const entry = ensure(info.key)
+  const entry = ensure(info.key, root)
   const uri = fileURI(`${store.repo.root}/${path}`)
   return [
     entry.client.plugin(uri, info.languageId),

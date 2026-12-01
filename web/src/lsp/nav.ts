@@ -220,7 +220,6 @@ async function runNav(view: EditorView, method: string, extra: Record<string, un
   // Push the unsynced edits. If the server still lacks some of them, its positions
   // refer to other text, so the lookup is not sent at all.
   client.sync()
-  console.debug('[lsp] sync before query', { supportSync: syncKind, unsynced: !plugin.unsyncedChanges.empty, name })
   if (!plugin.unsyncedChanges.empty) {
     notify('文件尚未同步到语言服务器，请稍后重试', 'warning')
     return
@@ -235,7 +234,6 @@ async function runNav(view: EditorView, method: string, extra: Record<string, un
         position: pos,
         ...extra,
       })
-      console.debug('[lsp] request', { method, pos, name, result: res })
       for (const l of normalize(res)) {
         const rel = relPath(l.uri)
         if (rel === null) continue

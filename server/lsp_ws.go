@@ -1,4 +1,4 @@
-// WebSocket endpoint for one language server session (/api/lsp?lang=...).
+// WebSocket endpoint for one language server session (/api/lsp?lang=...&root=...).
 // Each text message is one JSON-RPC message, in either direction.
 package main
 
@@ -26,7 +26,6 @@ func isLocalName(hostport string) bool {
 }
 
 // localOrigin reports whether a browser Origin is an http page on this machine.
-// A missing Origin is refused, so scripts outside a browser cannot connect.
 func localOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme != "http" {
@@ -52,16 +51,22 @@ func handleLSP(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	if !isLocalName(r.Host) || !localOrigin(r.Header.Get("Origin")) {
-		fail(w, http.StatusForbidden, errors.New("只接受本机页面的连接"))
+	if !allowedHost(r.Host) || !allowedOrigin(r.Header.Get("Origin"), r.Host) {
+		fail(w, http.StatusForbidden, errors.New("请求来源不被允许"))
 		return
 	}
-	lang := r.URL.Query().Get("lang")
+	q := r.URL.Query()
+	lang := q.Get("lang")
 	if _, ok := lspWhitelist[lang]; !ok {
 		fail(w, http.StatusBadRequest, errors.New("不支持的语言"))
 		return
 	}
-	p, attachErr := lspAttach(lang)
+	root, err := sessionRoot(q.Get("root"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	p, attachErr := lspAttach(lang, root)
 
 	// The origin was checked above, so the library's own origin check is turned off.
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -91,14 +96,14 @@ func handleLSP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer lspDetach(p)
 
-	root := currentRepo()
+	repo := currentRepo()
 
 	// Server to browser.
 	go func() {
 		for {
 			select {
 			case body := <-p.out:
-				fwd, reply, drop := serverMessageAction(body, root)
+				fwd, reply, drop := serverMessageAction(body, repo)
 				if reply != nil {
 					_ = p.writeFrame(reply)
 					continue
@@ -120,13 +125,13 @@ func handleLSP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Browser to server.
+	// Browser to server. The session's workspace root is pinned in initialize.
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
 			return
 		}
-		out, reply, err := prepareClientMessage(data, root)
+		out, reply, err := prepareClientMessage(data, repo, p.absRoot)
 		if err != nil {
 			if reply != nil {
 				_ = send(reply)

@@ -4,6 +4,10 @@ import { api, type FileContent } from '../api'
 import { store, setDirty, notify, errorMessage, refreshGit } from '../store'
 import { finder, clearJump, navHist, goBack, goForward, type Jump } from '../search'
 import CodeEditor from './CodeEditor.vue'
+import LspStatus from './LspStatus.vue'
+import { checkLang, lspStatus } from '../lsp/status'
+const lspRoot = ref<string | null>(null)
+import { langForPath } from '../lsp/lang'
 
 // Centre pane: always shows the workspace copy of the selected file.
 const original = ref('')
@@ -69,6 +73,17 @@ watch(
   () => store.selected,
   (p) => {
     load(p)
+    // Check the language server once when a file of a known language opens. The editor
+    // waits for the workspace root from that check before it attaches the server.
+    const info = p ? langForPath(p) : null
+    lspRoot.value = null
+    if (info) {
+      void checkLang(info.key, p).then(() => {
+        if (store.selected === p) lspRoot.value = lspStatus.root
+      })
+    } else {
+      lspStatus.lang = ''
+    }
     // A jump left over from another file must not fire when this file opens later.
     if (finder.jump && finder.jump.path !== p) finder.jump = null
   },
@@ -89,6 +104,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 <template>
   <div class="editor">
+    <LspStatus />
     <div class="toolbar">
       <!-- Back and forward sit before the file name, as in Finder. mousedown.prevent keeps
            the keyboard focus in the editor when a button is pressed. -->
@@ -131,10 +147,12 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
     </div>
     <CodeEditor
       v-else-if="loaded"
+      :key="`${store.selected}|${lspRoot ?? 'pending'}`"
       :model-value="content"
       :path="store.selected"
       :dark="store.dark"
       :lsp="true"
+      :lsp-root="lspRoot"
       :jump="pendingJump"
       @update:model-value="onEdit"
       @save="save"
