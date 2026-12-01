@@ -5,6 +5,7 @@ import EditorPane from './components/EditorPane.vue'
 import SidePanel from './components/SidePanel.vue'
 import SearchPanel from './components/SearchPanel.vue'
 import ResultsDrawer from './components/ResultsDrawer.vue'
+import RefPanel from './components/RefPanel.vue'
 import QuickOpen from './components/QuickOpen.vue'
 import { openQuickOpen } from './quickopen'
 import ContextMenu from './components/ContextMenu.vue'
@@ -20,9 +21,11 @@ import {
   loadRepo,
   isMarkdown,
   type NoticeKind,
+  dismissNotice,
 } from './store'
 import { openRepo, newFile, newDir, rename, trash } from './actions'
 import { finder, step } from './search'
+import { refPanel, placeNearAnchor } from './lsp/nav'
 
 const DEFAULT_W = 380
 const MIN_W = 240
@@ -48,6 +51,27 @@ const noticeTail = computed(() => {
   return i >= 0 ? m.slice(i + 1) : ''
 })
 const noticeKind = computed<NoticeKind>(() => store.noticeKind)
+
+// Notices from navigation are placed by the same rule as the reference panel. Other
+// notices keep the centred position.
+const noticeEl = ref<HTMLElement | null>(null)
+const noticeStyle = ref<Record<string, string>>({})
+watch(
+  () => [store.notice, store.noticeAnchored, refPanel.anchor] as const,
+  async () => {
+    await nextTick()
+    const a = refPanel.anchor
+    const el = noticeEl.value
+    const host = el?.offsetParent as HTMLElement | null | undefined
+    if (!a || !el || !host || !store.noticeAnchored) {
+      noticeStyle.value = {}
+      return
+    }
+    const p = placeNearAnchor(a, host, el.offsetWidth, el.offsetHeight)
+    noticeStyle.value = { top: `${p.top}px`, left: `${p.left}px`, transform: 'none' }
+  },
+  { immediate: true },
+)
 
 // Opening a panel while the side bar is folded also unfolds it.
 function openPanel(toggle: () => void) {
@@ -159,6 +183,11 @@ function onTreeKey(e: KeyboardEvent) {
 
 // F3 and Shift+F3 move between project-search hits. Cmd/Ctrl+Shift+F opens project search.
 function onGlobalKey(e: KeyboardEvent) {
+  // Esc closes a visible notice first. Other panels handle their own Escape.
+  if (e.key === 'Escape' && store.notice) {
+    dismissNotice()
+    return
+  }
   if (e.key === 'F3') {
     e.preventDefault()
     step(e.shiftKey ? -1 : 1)
@@ -347,8 +376,9 @@ watch(
       <main class="main">
         <EditorPane />
         <ResultsDrawer />
+        <RefPanel />
         <QuickOpen />
-        <div v-if="store.notice" class="notice" :class="'notice-' + noticeKind" role="alert">
+        <div v-if="store.notice" ref="noticeEl" class="notice" :class="'notice-' + noticeKind" :style="noticeStyle" role="alert">
           <span v-if="noticeKind !== 'info'" class="notice-icon">
             <svg viewBox="0 0 16 16"><path d="M8 2.5 14 13H2z" /><path d="M8 6.5v3M8 11.2v.1" /></svg>
           </span>
@@ -356,7 +386,7 @@ watch(
             <b>{{ noticeHead }}</b>
             <span v-if="noticeTail" class="notice-tail">{{ noticeTail }}</span>
           </div>
-          <button class="notice-close" aria-label="关闭" @click="store.notice = ''">
+          <button class="notice-close" aria-label="关闭" @click="dismissNotice">
             <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>
           </button>
         </div>

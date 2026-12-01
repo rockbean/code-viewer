@@ -11,6 +11,7 @@ export default defineConfig({
   },
   server: {
     // During `npm run dev`, forward API calls to the running Go server.
-    proxy: { '/api': 'http://127.0.0.1:8765' },
+    // ws: true lets the LSP WebSocket (/api/lsp) pass through the dev proxy.
+    proxy: { '/api': { target: 'http://127.0.0.1:8765', ws: true } },
   },
 })

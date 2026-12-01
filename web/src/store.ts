@@ -43,6 +43,7 @@ export const store = reactive({
   liveContent: '', // centre editor text including unsaved edits (feeds the preview)
   notice: '',
   noticeKind: 'info' as NoticeKind,
+  noticeAnchored: false, // true when the notice is placed beside the queried symbol
 })
 
 export function errorMessage(e: unknown): string {
@@ -52,11 +53,18 @@ export function errorMessage(e: unknown): string {
 let noticeTimer: number | undefined
 // Errors are the default. Warnings auto-hide after 5 s (no pause on hover); errors stay 8 s.
 const NOTICE_MS: Record<NoticeKind, number> = { error: 8000, warning: 5000, info: 3000 }
-export function notify(msg: string, kind: NoticeKind = 'error') {
+export function notify(msg: string, kind: NoticeKind = 'error', anchored = false) {
   store.notice = msg
   store.noticeKind = kind
+  store.noticeAnchored = anchored
   window.clearTimeout(noticeTimer)
   noticeTimer = window.setTimeout(() => (store.notice = ''), NOTICE_MS[kind])
+}
+
+// Closes the notice at once (close button, Esc). Cancels its timer too.
+export function dismissNotice() {
+  window.clearTimeout(noticeTimer)
+  store.notice = ''
 }
 
 // ---- paths -----------------------------------------------------------------

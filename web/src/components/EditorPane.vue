@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { api, type FileContent } from '../api'
 import { store, setDirty, notify, errorMessage, refreshGit } from '../store'
-import { finder, clearJump, type Jump } from '../search'
+import { finder, clearJump, navHist, goBack, goForward, type Jump } from '../search'
 import CodeEditor from './CodeEditor.vue'
 
 // Centre pane: always shows the workspace copy of the selected file.
@@ -90,6 +90,28 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 <template>
   <div class="editor">
     <div class="toolbar">
+      <!-- Back and forward sit before the file name, as in Finder. mousedown.prevent keeps
+           the keyboard focus in the editor when a button is pressed. -->
+      <button
+        class="icon-btn"
+        :disabled="!navHist.canBack"
+        title="后退（Ctrl+-）"
+        aria-label="后退"
+        @mousedown.prevent
+        @click="goBack"
+      >
+        <svg viewBox="0 0 16 16"><path d="M9.5 4 5.5 8l4 4" /></svg>
+      </button>
+      <button
+        class="icon-btn"
+        :disabled="!navHist.canForward"
+        title="前进（Ctrl+=）"
+        aria-label="前进"
+        @mousedown.prevent
+        @click="goForward"
+      >
+        <svg viewBox="0 0 16 16"><path d="M6.5 4l4 4-4 4" /></svg>
+      </button>
       <div class="name-wrap">
         <span class="filepath" :title="store.selected">{{ store.selected || '未选择文件' }}</span>
         <!-- Red dot right after the file name: unsaved edits. It disappears after a save. -->
@@ -112,6 +134,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
       :model-value="content"
       :path="store.selected"
       :dark="store.dark"
+      :lsp="true"
       :jump="pendingJump"
       @update:model-value="onEdit"
       @save="save"

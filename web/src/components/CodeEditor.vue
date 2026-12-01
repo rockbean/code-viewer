@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { EditorState, Compartment, type Extension } from '@codemirror/state'
+import { EditorState, Compartment, Prec, type Extension } from '@codemirror/state'
 import { EditorView, keymap, type ViewUpdate } from '@codemirror/view'
 import { basicSetup } from 'codemirror'
 import { oneDark } from '@codemirror/theme-one-dark'
@@ -10,11 +10,20 @@ import { json } from '@codemirror/lang-json'
 import { xml } from '@codemirror/lang-xml'
 import { search } from '@codemirror/search'
 import { createFindPanel } from './find-panel'
+import { lspExtension } from '../lsp/manager'
+import { setActiveEditor, releaseEditor, goBack, goForward } from '../search'
 import type { Jump } from '../search'
 
 const props = withDefaults(
-  defineProps<{ modelValue: string; path: string; dark: boolean; readonly?: boolean; jump?: Jump | null }>(),
-  { readonly: false, jump: null },
+  defineProps<{
+    modelValue: string
+    path: string
+    dark: boolean
+    readonly?: boolean
+    jump?: Jump | null
+    lsp?: boolean
+  }>(),
+  { readonly: false, jump: null, lsp: false },
 )
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
@@ -83,8 +92,10 @@ function applyJump() {
     selection: { anchor: from, head: to },
     effects: EditorView.scrollIntoView(from, { y: 'center' }),
   })
+  if (j.focus) view.focus()
   emit('jumped', j.seq)
 }
+
 
 onMounted(() => {
   if (!host.value) return
@@ -95,6 +106,17 @@ onMounted(() => {
       extensions: [
         basicSetup,
         search({ top: true, createPanel: createFindPanel }),
+        // Ctrl+- goes back and Ctrl+= goes forward. These chords are not used by the editor's
+        // own commands, so no override is needed beyond the highest precedence.
+        props.readonly
+          ? []
+          : Prec.highest(
+              keymap.of([
+                { key: 'Ctrl--', run: () => { goBack(); return true } },
+                { key: 'Ctrl-=', run: () => { goForward(); return true } },
+              ]),
+            ),
+        props.lsp ? lspExtension(props.path) : [],
         langConf.of([]),
         themeConf.of(themeExt(props.dark)),
         roConf.of(EditorState.readOnly.of(props.readonly)),
@@ -114,6 +136,8 @@ onMounted(() => {
     }),
   })
   applyLanguage(props.path)
+  // The main editor (not the read-only version view) is the one history jumps move.
+  if (!props.readonly && view) setActiveEditor(view)
   // A jump that opened this file is applied once the editor exists.
   void nextTick(applyJump)
 })
@@ -150,6 +174,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  if (view) releaseEditor(view)
   view?.destroy()
   view = null
 })

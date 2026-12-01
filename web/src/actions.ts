@@ -1,4 +1,5 @@
 import { api } from './api'
+import { disposeAllLsp } from './lsp/manager'
 import {
   store,
   notify,
@@ -112,6 +113,7 @@ export async function openRepo() {
   if (store.dirty && !window.confirm('当前文件有未保存的修改，切换目录会丢失。确定切换？')) return
   try {
     await api.openRepo(p)
+    disposeAllLsp()
   } catch (e) {
     notify(errorMessage(e))
     return
