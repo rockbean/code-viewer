@@ -33,7 +33,8 @@ Docker Compose 的示例见仓库根目录的 `docker-compose.yml`，配置通�
 
 ## 代码约定
 
-- 后端保持只依赖标准库；新增前端依赖需要有明确理由。
+- 后端默认只依赖标准库。第三方依赖只能在 `docs/design/` 中的设计文档经过审阅后引入，并在设计中写明理由。目前已批准的后端依赖：WebSocket 库 `github.com/coder/websocket`（代码跳转功能，见 `docs/design/code-navigation.md`）。
+- 新增前端依赖也需要在设计文档中写明理由。
 - 提交前运行 `check`，确保类型检查、vet 和 gofmt 均通过。
 - 界面文字使用中文；代码标识符、注释和提交信息使用英文。
 - 图标按钮只显示图形，文字放在 `title` 和 `aria-label` 中。

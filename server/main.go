@@ -61,6 +61,7 @@ func setRepo(root string, isGit bool, warning string) {
 	repoRoot = root
 	repoIsGit = isGit
 	repoWarn = warning
+	lspStopAll()
 }
 
 func currentWarn() string {
@@ -96,6 +97,7 @@ func main() {
 	setRepo(root, isGit, warn)
 
 	sub, err := fs.Sub(webFS, "webdist")
+	go lspReap()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -106,6 +108,7 @@ func main() {
 	mux.HandleFunc("/api/fs", handleFS)
 	mux.HandleFunc("/api/files", handleFiles)
 	mux.HandleFunc("/api/search", handleSearch)
+	mux.HandleFunc("/api/lsp", handleLSP)
 	mux.HandleFunc("/api/show", gitOnly(handleShow))
 	mux.HandleFunc("/api/revs", gitOnly(handleRevs))
 	mux.HandleFunc("/api/status", gitOnly(handleStatus))
