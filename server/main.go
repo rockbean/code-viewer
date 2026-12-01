@@ -38,8 +38,15 @@ const (
 var (
 	repoMu    sync.RWMutex
 	repoRoot  string
+	repoIsGit bool
+	repoWarn  string
 	debugMode bool
 	refRe     = regexp.MustCompile(`^[A-Za-z0-9._/~^-]{1,200}$`)
+)
+
+var (
+	errNotGit     = errors.New("此目录不是 git 仓库")
+	errGitMissing = errors.New("未检测到 git 程序，请先安装 git（macOS 可执行 xcode-select --install）")
 )
 
 func currentRepo() string {
@@ -48,10 +55,24 @@ func currentRepo() string {
 	return repoRoot
 }
 
-func setRepo(root string) {
+func setRepo(root string, isGit bool, warning string) {
 	repoMu.Lock()
 	defer repoMu.Unlock()
 	repoRoot = root
+	repoIsGit = isGit
+	repoWarn = warning
+}
+
+func currentWarn() string {
+	repoMu.RLock()
+	defer repoMu.RUnlock()
+	return repoWarn
+}
+
+func inGitRepo() bool {
+	repoMu.RLock()
+	defer repoMu.RUnlock()
+	return repoIsGit
 }
 
 func main() {
@@ -65,11 +86,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	root, err := gitToplevel(abs)
+	root, isGit, warn, err := detectRepo(abs)
 	if err != nil {
-		log.Fatalf("%s is not a git repository: %v", abs, err)
+		log.Fatal(err)
 	}
-	setRepo(root)
+	if warn != "" {
+		log.Printf("warning: %s", warn)
+	}
+	setRepo(root, isGit, warn)
 
 	sub, err := fs.Sub(webFS, "webdist")
 	if err != nil {
@@ -80,14 +104,16 @@ func main() {
 	mux.HandleFunc("/api/tree", handleTree)
 	mux.HandleFunc("/api/file", handleFile)
 	mux.HandleFunc("/api/fs", handleFS)
-	mux.HandleFunc("/api/show", handleShow)
-	mux.HandleFunc("/api/revs", handleRevs)
-	mux.HandleFunc("/api/status", handleStatus)
-	mux.HandleFunc("/api/log", handleLog)
-	mux.HandleFunc("/api/commit-detail", handleCommitDetail)
-	mux.HandleFunc("/api/diff", handleDiff)
-	mux.HandleFunc("/api/stage", handleStage)
-	mux.HandleFunc("/api/commit", handleCommit)
+	mux.HandleFunc("/api/files", handleFiles)
+	mux.HandleFunc("/api/search", handleSearch)
+	mux.HandleFunc("/api/show", gitOnly(handleShow))
+	mux.HandleFunc("/api/revs", gitOnly(handleRevs))
+	mux.HandleFunc("/api/status", gitOnly(handleStatus))
+	mux.HandleFunc("/api/log", gitOnly(handleLog))
+	mux.HandleFunc("/api/commit-detail", gitOnly(handleCommitDetail))
+	mux.HandleFunc("/api/diff", gitOnly(handleDiff))
+	mux.HandleFunc("/api/stage", gitOnly(handleStage))
+	mux.HandleFunc("/api/commit", gitOnly(handleCommit))
 	mux.Handle("/", http.FileServer(http.FS(sub)))
 
 	log.Printf("code-viewer: repo=%s  open http://%s", root, *addr)
@@ -105,15 +131,72 @@ func logRequests(next http.Handler) http.Handler {
 
 // ---- helpers -------------------------------------------------------------
 
-func gitToplevel(dir string) (string, error) {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		return "", err
+// findGitMarker walks up from dir looking for a ".git" entry (a directory in a
+// normal repository, a file in a worktree or submodule). It returns the folder that
+// holds it, or "" when dir is not inside any repository. It only inspects the
+// filesystem, so the result does not depend on git's messages or the system language.
+func findGitMarker(dir string) string {
+	for d := dir; ; {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			return d
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return ""
+		}
+		d = parent
 	}
-	return strings.TrimSpace(string(out)), nil
+}
+
+// detectRepo resolves dir to the folder the UI browses. It returns the root, whether
+// git features are available, and an optional warning. The decision comes from the
+// filesystem (a ".git" entry above dir). git only confirms the top level: exit status 0
+// means success. If a ".git" exists but git cannot read it, dir is browsed as a plain
+// folder and the warning carries git's message. Only a missing git program is an error.
+func detectRepo(dir string) (string, bool, string, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", false, "", err
+	}
+	if !info.IsDir() {
+		return "", false, "", fmt.Errorf("%s 不是目录", dir)
+	}
+	if findGitMarker(dir) == "" {
+		return dir, false, "", nil
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		return "", false, "", errGitMissing
+	}
+	cmd := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		warning := "检测到 .git 但无法识别为仓库，已按普通文件夹打开，Git 功能已关闭：" + msg
+		return dir, false, warning, nil
+	}
+	return strings.TrimSpace(stdout.String()), true, "", nil
+}
+
+// gitOnly rejects git endpoints while the open folder is not a git repository.
+func gitOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !inGitRepo() {
+			fail(w, http.StatusConflict, errNotGit)
+			return
+		}
+		h(w, r)
+	}
 }
 
 func runGit(args ...string) (string, error) {
+	if !inGitRepo() {
+		return "", errNotGit
+	}
 	if debugMode {
 		log.Printf("git %s", strings.Join(args, " "))
 	}
@@ -191,12 +274,19 @@ func inHEAD(rel string) bool {
 // ---- repo -----------------------------------------------------------------
 
 func repoInfo() map[string]any {
-	branch, _ := runGit("rev-parse", "--abbrev-ref", "HEAD")
-	return map[string]any{
+	info := map[string]any{
 		"root":       currentRepo(),
-		"branch":     strings.TrimSpace(branch),
-		"hasCommits": hasCommits(),
+		"isGit":      inGitRepo(),
+		"warning":    currentWarn(),
+		"branch":     "",
+		"hasCommits": false,
 	}
+	if inGitRepo() {
+		branch, _ := runGit("rev-parse", "--abbrev-ref", "HEAD")
+		info["branch"] = strings.TrimSpace(branch)
+		info["hasCommits"] = hasCommits()
+	}
+	return info
 }
 
 type repoRequest struct {
@@ -220,12 +310,12 @@ func handleRepo(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, err)
 			return
 		}
-		root, err := gitToplevel(abs)
+		root, isGit, warn, err := detectRepo(abs)
 		if err != nil {
-			fail(w, http.StatusBadRequest, fmt.Errorf("%s is not a git repository", abs))
+			fail(w, http.StatusBadRequest, err)
 			return
 		}
-		setRepo(root)
+		setRepo(root, isGit, warn)
 		writeJSON(w, http.StatusOK, repoInfo())
 	default:
 		fail(w, http.StatusMethodNotAllowed, fmt.Errorf("method %s not allowed", r.Method))
@@ -384,6 +474,10 @@ func handleFS(w http.ResponseWriter, r *http.Request) {
 	case "trash":
 		_, err = trashPath(full)
 	case "revert":
+		if !inGitRepo() {
+			fail(w, http.StatusConflict, errNotGit)
+			return
+		}
 		err = revertPath(rel, full)
 	default:
 		fail(w, http.StatusBadRequest, fmt.Errorf("unknown action %q", req.Action))
@@ -764,10 +858,12 @@ func handleCommitDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDiff supports:
-//   mode=worktree              working tree (staged + unstaged) vs HEAD
-//   mode=revworktree&from=REV  working tree vs a given revision
-//   mode=commits&from&to       commit A vs commit B
-//   mode=commit&from=HASH      what one commit changed (vs its parent)
+//
+//	mode=worktree              working tree (staged + unstaged) vs HEAD
+//	mode=revworktree&from=REV  working tree vs a given revision
+//	mode=commits&from&to       commit A vs commit B
+//	mode=commit&from=HASH      what one commit changed (vs its parent)
+//
 // with an optional path=... to restrict the diff to one file.
 func handleDiff(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {

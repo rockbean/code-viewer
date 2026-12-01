@@ -124,7 +124,8 @@ add_custom_target(check-web
 
 add_custom_target(check-go
   COMMAND ${GO_EXE} vet ./...
-  COMMAND sh -c "test -z \"$(${GOFMT_EXE} -l .)\" || { echo 'gofmt needed:'; ${GOFMT_EXE} -l .; exit 1; }"
+  COMMAND ${GO_EXE} test ./...
+  COMMAND ${CMAKE_COMMAND} -DGOFMT_EXE=${GOFMT_EXE} -DSERVER_DIR=${SERVER_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/check-gofmt.cmake
   DEPENDS web
   WORKING_DIRECTORY ${SERVER_DIR}
   COMMENT "Vetting and gofmt-checking server")
