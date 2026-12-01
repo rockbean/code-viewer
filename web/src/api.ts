@@ -1,3 +1,4 @@
+import { authToken } from './auth'
 export interface TreeEntry {
   name: string
   path: string
@@ -82,9 +83,15 @@ export interface SearchResponse {
 }
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init)
+  const headers = new Headers(init?.headers)
+  const t = authToken()
+  if (t) headers.set('Authorization', `Bearer ${t}`)
+  const res = await fetch(url, { ...init, headers })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(body.error || res.statusText)
+  if (!res.ok) {
+    if (res.status === 401) throw new Error('访问令牌无效或未提供，请使用启动时设置的 ?token= 地址打开')
+    throw new Error(body.error || res.statusText)
+  }
   return body as T
 }
 
@@ -117,6 +124,8 @@ export const api = {
   commitDetail: (hash: string, path = '') =>
     call<CommitDetail>(`/api/commit-detail?hash=${q(hash)}${path ? `&path=${q(path)}` : ''}`),
   status: () => call<Status>('/api/status'),
+  lspStatus: (lang: string, path: string) =>
+    call<{ root: string; state: string; message: string; hint?: string }>(`/api/lsp/status?lang=${q(lang)}&path=${q(path)}`),
   files: (dirs: boolean) => call<FilesResponse>(`/api/files?dirs=${dirs ? '1' : '0'}`),
   search: (p: { q: string; regex: boolean; caseSensitive: boolean; word: boolean }) =>
     call<SearchResponse>(
